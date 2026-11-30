@@ -5,8 +5,9 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const CONFIG_HOME = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
-export const DATA = join(CONFIG_HOME, 'tech-lead');
+// Same place as lead_lib.HOME, whichever CLAUDE_CONFIG_DIR the session runs under.
+export const HOME = (process.env.TECH_LEAD_HOME ?? join(homedir(), '.claude')).replace(/^~(?=\/|$)/, homedir());
+export const DATA = join(HOME, 'tech-lead');
 
 const DEFAULTS = {
   owner_name: 'the owner',
@@ -22,8 +23,16 @@ const readJson = (p) => {
 const saved = readJson(join(DATA, 'config.json'));
 
 export function option(key) {
-  const env = process.env[`CLAUDE_PLUGIN_OPTION_${key.toUpperCase()}`];
+  let env = process.env[`CLAUDE_PLUGIN_OPTION_${key.toUpperCase()}`];
+  if (env?.includes('${user_config.')) { env = undefined; }
   return env ?? saved[key] ?? DEFAULTS[key];
+}
+
+// Keep equal to lead_lib.review_request: a request that doesn't mention the bot gets the mention.
+export function reviewRequest() {
+  const bot = option('review_bot').trim();
+  const req = option('review_request').trim();
+  return bot && !req.includes('@') ? `@${bot} ${req || 'review'}` : req;
 }
 
 export const ownerName = () => option('owner_name') || DEFAULTS.owner_name;

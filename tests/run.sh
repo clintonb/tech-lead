@@ -5,11 +5,12 @@
 set -uo pipefail
 REPO="${TEST_REPO:?set TEST_REPO=owner/name}"; MERGED="${TEST_MERGED_PR:?set TEST_MERGED_PR to a merged PR number in TEST_REPO}"
 ROOT=$(cd "$(dirname "$0")/.." && pwd); H="$ROOT/hooks"; T=$(mktemp -d); PASS=0; FAILN=0
-# Leads, pass records and the copied settings all live under CLAUDE_CONFIG_DIR, so the run can't touch real ones.
-export CLAUDE_CONFIG_DIR="$T/config"
+# Leads, pass records and the copied settings live under TECH_LEAD_HOME, and plans under CLAUDE_CONFIG_DIR, so the run
+# can't touch real ones.
+export CLAUDE_CONFIG_DIR="$T/config" TECH_LEAD_HOME="$T/home"
 export TECH_LEAD_NO_WATCHER=1
 export CLAUDE_PLUGIN_OPTION_OWNER_NAME="Pat" CLAUDE_PLUGIN_OPTION_LAB_CLI="coder" CLAUDE_PLUGIN_OPTION_PROSE_GATE="all" CLAUDE_PLUGIN_OPTION_PUSH_GATE="all"
-export LEAD_PROJECT="harness-test"; LD="$CLAUDE_CONFIG_DIR/leads/$LEAD_PROJECT"; mkdir -p "$LD"
+export LEAD_PROJECT="harness-test"; LD="$TECH_LEAD_HOME/leads/$LEAD_PROJECT"; mkdir -p "$LD"
 trap 'rm -rf "$T"' EXIT
 check() {
   local out; out=$(printf '%s' "$4" | python3 "$H/$3" 2>/dev/null)
@@ -87,6 +88,13 @@ for W in pr-worker tech-lead:pr-worker; do
 LEAD_DIR: $LD
 go" red)")"
 done
+B3="$(mk "UNIT: red
+LEAD_DIR: $LD
+go" stuck)"
+check "stuck worker: first identical stop" block worker-stop-gate.py "$(stop pr-worker "$B3")"
+check "stuck worker: second identical stop" block worker-stop-gate.py "$(stop pr-worker "$B3")"
+check "stuck worker: third identical stop goes through" allow worker-stop-gate.py "$(stop pr-worker "$B3")"
+if grep -q "STUCK red" "$LD/inbox/lead.log" 2>/dev/null; then PASS=$((PASS+1)); echo "ok   stuck worker is reported to the lead"; else FAILN=$((FAILN+1)); echo "FAIL stuck report"; fi
 check "worker stops after merge" allow worker-stop-gate.py "$(stop tech-lead:pr-worker "$(mk "UNIT: merged
 LEAD_DIR: $LD
 go" merged)")"
@@ -96,7 +104,7 @@ go" fresh)")"
 check "other subagent types unaffected" allow worker-stop-gate.py "$(stop Explore "$(mk "UNIT: red
 LEAD_DIR: $LD" ex)")"
 
-SID="harness-test-sid"; mkdir -p "$CLAUDE_CONFIG_DIR/leads/.sessions"; echo "$LEAD_PROJECT" > "$CLAUDE_CONFIG_DIR/leads/.sessions/$SID"
+SID="harness-test-sid"; mkdir -p "$TECH_LEAD_HOME/leads/.sessions"; echo "$LEAD_PROJECT" > "$TECH_LEAD_HOME/leads/.sessions/$SID"
 pres() { python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","session_id":sys.argv[1],"agent_type":sys.argv[2] or None,"tool_name":sys.argv[3],"tool_input":json.loads(sys.argv[4]),"cwd":"/tmp"}))' "$@"; }
 check "/lead session edits repo code" deny role-gate.py "$(pres "$SID" "" Edit "$CODE")"
 check "/lead session writes its plan" allow role-gate.py "$(pres "$SID" "" Write "{\"file_path\":\"$CLAUDE_CONFIG_DIR/plans/p.md\"}")"
@@ -111,6 +119,41 @@ printf '%s' '{"hook_event_name":"UserPromptSubmit","agent_type":"tech-lead","pro
 if grep -q "Just start one PR" "$LD/directives.md" && ! grep -q teammate "$LD/directives.md"; then PASS=$((PASS+1)); echo "ok   ledger records human prompts only"; else FAILN=$((FAILN+1)); echo "FAIL ledger"; fi
 INJ=$(printf '%s' '{"hook_event_name":"SessionStart","source":"compact","agent_type":"tech-lead","transcript_path":"/tmp/x.jsonl","cwd":"/tmp"}' | python3 "$H/lead-session.py")
 if grep -q "Just start one PR" <<<"$INJ" && grep -q -- "- red: " <<<"$INJ" && grep -q "Pat's directives" <<<"$INJ"; then PASS=$((PASS+1)); echo "ok   compaction re-injects directives and units"; else FAILN=$((FAILN+1)); echo "FAIL injection: ${INJ:0:300}"; fi
-if grep -q '"owner_name": "Pat"' "$CLAUDE_CONFIG_DIR/tech-lead/config.json" 2>/dev/null; then PASS=$((PASS+1)); echo "ok   session start copies settings for scripts"; else FAILN=$((FAILN+1)); echo "FAIL settings copy"; fi
+if grep -q '"owner_name": "Pat"' "$TECH_LEAD_HOME/tech-lead/config.json" 2>/dev/null; then PASS=$((PASS+1)); echo "ok   session start copies settings for scripts"; else FAILN=$((FAILN+1)); echo "FAIL settings copy"; fi
+
+# Review-derived cases: Bash writes, outside sessions, data writes, command-position matching.
+check "lead redirects into repo code" deny role-gate.py "$(pre tech-lead Bash '{"command":"echo x > /opt/repo/src/x.ts"}')"
+check "lead redirects into its lead dir" allow role-gate.py "$(pre tech-lead Bash "{\"command\":\"echo x > $LD/notes.md\"}")"
+check "lead redirects into a symlinked lead dir" allow role-gate.py "$(ln -s "$T/elsewhere" "$TECH_LEAD_HOME/leads/alias" 2>/dev/null; mkdir -p "$T/elsewhere"; pre tech-lead Write "{\"file_path\":\"$TECH_LEAD_HOME/leads/alias/handoff.md\"}")"
+check "lead starts a Paradev worker" deny role-gate.py "$(pre tech-lead Bash '{"command":"superset workspaces create --name x --agent claude"}')"
+check "lead types into another session" deny role-gate.py "$(pre tech-lead Bash '{"command":"superset terminals send --terminal t --text hi"}')"
+check "lead writes to a database" deny role-gate.py "$(pre tech-lead Bash '{"command":"psql -h localhost -c \"UPDATE stores SET x = 1\""}')"
+check "lead prints PR-create text" allow role-gate.py "$(pre tech-lead Bash "{\"command\":\"printf '%s' '$PRC'\"}")"
+check "lead spawns Plan" allow lead-fanout-gate.py "$(pre tech-lead Agent "$(spawn Plan 'review x')")"
+check "PR body file behind an unset variable" deny pr-prose-gate.py "$(pre "" Bash "{\"command\":\"$PRC --draft --title x --body-file \$NOPE\"}")"
+
+WS=$(printf '%s' '{"hook_event_name":"SubagentStart","agent_type":"tech-lead:pr-worker"}' | CLAUDE_PLUGIN_OPTION_REVIEW_BOT=rb CLAUDE_PLUGIN_OPTION_REVIEW_REQUEST=review python3 "$H/worker-start.py")
+if grep -q '@rb review' <<<"$WS" && grep -q 'Owner: Pat' <<<"$WS"; then PASS=$((PASS+1)); echo "ok   worker start gets settings, with the bot mention added"; else FAILN=$((FAILN+1)); echo "FAIL worker start: ${WS:0:300}"; fi
+
+TR="$T/lead.jsonl"
+python3 -c 'import json,sys; print(json.dumps({"type":"user","toolDenialKind":"user-rejected","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","is_error":True,"content":"The user doesn'"'"'t want to proceed with this tool use. To tell you how to proceed, the user said:\nKeep one Place ID field.\n\nNote: The user'"'"'s next message may contain a correction."}]}}))' > "$TR"
+printf '%s' "{\"hook_event_name\":\"UserPromptSubmit\",\"agent_type\":\"tech-lead\",\"prompt\":\"retire D1\",\"transcript_path\":\"$TR\",\"cwd\":\"/tmp\"}" | python3 "$H/lead-session.py" >/dev/null
+printf '%s' "{\"hook_event_name\":\"UserPromptSubmit\",\"agent_type\":\"tech-lead\",\"prompt\":\"ok\",\"transcript_path\":\"$TR\",\"cwd\":\"/tmp\"}" | python3 "$H/lead-session.py" >/dev/null
+if [[ $(grep -c "Keep one Place ID field" "$LD/directives.md") == 1 ]]; then PASS=$((PASS+1)); echo "ok   plan-rejection feedback lands in the ledger once"; else FAILN=$((FAILN+1)); echo "FAIL plan feedback"; fi
+INJ=$(printf '%s' '{"hook_event_name":"SessionStart","source":"startup","agent_type":"tech-lead","cwd":"/tmp"}' | python3 "$H/lead-session.py")
+if grep -q "D1 (.*): retired by D" <<<"$INJ" && ! grep -q "Just start one PR" <<<"$INJ"; then PASS=$((PASS+1)); echo "ok   retired directive drops out of the injection"; else FAILN=$((FAILN+1)); echo "FAIL retire: ${INJ:0:400}"; fi
+NOCFG=$(printf '%s' '{"hook_event_name":"SessionStart","source":"startup","agent_type":"tech-lead","cwd":"/tmp"}' | env -u CLAUDE_PLUGIN_OPTION_OWNER_NAME TECH_LEAD_HOME="$T/fresh" python3 "$H/lead-session.py")
+if grep -q "SETUP NEEDED" <<<"$NOCFG"; then PASS=$((PASS+1)); echo "ok   unconfigured plugin is reported"; else FAILN=$((FAILN+1)); echo "FAIL setup warning"; fi
+OTHER=$(printf '%s' '{"hook_event_name":"SessionStart","source":"startup","agent_type":"tech-lead","cwd":"/tmp"}' | env -u CLAUDE_PLUGIN_OPTION_OWNER_NAME CLAUDE_CONFIG_DIR="$T/other-config" python3 "$H/lead-session.py")
+if ! grep -q "SETUP NEEDED" <<<"$OTHER" && grep -q "$LD" <<<"$OTHER"; then PASS=$((PASS+1)); echo "ok   another config dir finds the same lead and settings"; else FAILN=$((FAILN+1)); echo "FAIL config dir split: ${OTHER:0:300}"; fi
+
+python3 - "$LD/state.json" <<'PY'
+import json, sys
+p = sys.argv[1]; s = json.load(open(p)); s["closed"] = True; json.dump(s, open(p, "w"))
+PY
+check "closed project: worker stops with a red PR" allow worker-stop-gate.py "$(stop pr-worker "$(mk "UNIT: red
+LEAD_DIR: $LD
+go" closed)")"
+check "closed project: lead idles without a waiter" allow lead-inbox-gate.py '{"hook_event_name":"Stop","agent_type":"tech-lead","stop_hook_active":false,"cwd":"/tmp"}'
 
 echo "---- $PASS passed, $FAILN failed"; exit $FAILN

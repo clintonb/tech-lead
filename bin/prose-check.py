@@ -14,7 +14,7 @@ import sys
 
 import os  # noqa: E402
 
-MARKS = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude") / "tech-lead" / "state" / "prose"
+MARKS = pathlib.Path(os.environ.get("TECH_LEAD_HOME") or pathlib.Path.home() / ".claude") / "tech-lead" / "state" / "prose"
 
 
 def digest(kind, text):

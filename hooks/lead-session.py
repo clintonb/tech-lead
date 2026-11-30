@@ -30,6 +30,7 @@ def main():
     event = payload.get("hook_event_name")
     if (d / "state.json").exists():
         lead_lib.ensure_watcher(d)
+    lead_lib.capture_plan_feedback(d, payload.get("transcript_path"))
 
     if event == "UserPromptSubmit":
         # A session switched with /lead had its SessionStart before it was a lead, so session.json, which tells the
@@ -40,8 +41,9 @@ def main():
             prev_path.write_text(json.dumps({"transcript_path": payload["transcript_path"], "session_id": payload.get("session_id"), "compactions": 0}))
         prompt = (payload.get("prompt") or "").strip()
         if prompt and not prompt.startswith(NOT_HUMAN):
-            with open(d / "directives.md", "a") as f:
-                f.write(f"\n### {lead_lib.now_local()}\n{prompt}\n")
+            lead_lib.append_directive(d, prompt)
+            if lead_lib.RETIRE.search(prompt):
+                print("The owner retired directives. The next session-start injection shows them as retired. Stop acting on them now.")
             for q in lead_lib.record_questions(d, prompt):
                 print(f"{lead_lib.owner()} asked a question, recorded as {q['id']} in the tracker. Answer it in your reply, then record the answer in one or two sentences: "
                       f"`{ANSWER} {d} {q['id']} \"<answer>\"`. If finding out takes work, record who is finding out with `--pending \"<who and what>\"`, "
@@ -59,22 +61,33 @@ def main():
             compactions += 1
         prev_path.write_text(json.dumps({"transcript_path": payload.get("transcript_path"), "session_id": payload.get("session_id"), "compactions": compactions}))
         rotate = ""
-        if compactions >= ROTATE_AFTER:
+        state = lead_lib.load_state(d)
+        open_units = [u for u in (state or {}).get("units", []) if u.get("status") not in (*lead_lib.HOLD, *lead_lib.DONE)]
+        # A finishing project rotates for nothing: its last units are merging and the handoff would be read by nobody.
+        if compactions >= ROTATE_AFTER and open_units and not lead_lib.closed(state):
             rotate = (f"ROTATE NOW: this session has compacted {compactions} times. Before any other work, write a handoff "
                       f"to {d}/handoff.md, tell {lead_lib.owner()} to start a fresh lead with "
                       f"`/tech-lead:lead {d.name}` in a new session, and stop starting new work.\n\n")
-        ledger = lead_lib.directives(d)
+        entries = lead_lib.numbered_directives(d)
+        gone = lead_lib.retired(entries)
+        ledger = "\n\n".join(f"D{n} ({header})" + (f": retired by D{gone[n]}" if n in gone else f"\n{text}") for n, header, text in entries)
         if len(ledger) > INJECT_BYTES:
             ledger = "[older directives truncated; read the full ledger file]\n" + ledger[-INJECT_BYTES:]
-        state = lead_lib.load_state(d)
         units = "\n".join(
-            f"- {u['id']}: {u.get('status', '?')}, PR {u.get('pr') or '-'}, owner {u.get('owner') or '-'}, lab {u.get('lab') or 'not run'}"
+            f"- {u['id']}: {u.get('status', '?')}{' on ' + u['blockedOn'] if u.get('blockedOn') else ''}, PR {u.get('pr') or '-'}, owner {u.get('owner') or '-'}, lab {u.get('lab') or 'not run'}"
             for u in (state or {}).get("units", [])
         ) or "(no state.json yet: create it before spawning workers)"
+        setup = "" if lead_lib.configured() else (
+            "SETUP NEEDED: the tech-lead plugin has no settings in this session (no owner name; review request and memory dir unknown). "
+            "Tell the owner before anything else: run `/plugin configure tech-lead@tech-lead`, or start this lead under the config dir where the plugin is configured. "
+            "Until then, ask them for the review bot's request comment before any worker posts one.\n\n")
+        plan = (state or {}).get("plan")
+        plan_line = f"The approved plan is {plan}. Read it before you brief, re-scope or answer a scope question, and follow it rather than re-deriving it.\n\n" if plan else ""
         memories = (f"save as memories any correction or lasting lesson from before this restart that isn't saved yet ({lead_lib.memory_dir()}, indexed in MEMORY.md). Then "
                     if lead_lib.memory_dir() else "")
-        print(f"""{rotate}TECH-LEAD STATE ({payload.get('source')}). Lead dir: {d}
-{lead_lib.owner()}'s directives, verbatim and in order. They outrank any summary of this conversation, and a later directive overrides an earlier one:
+        print(f"""{setup}{rotate}TECH-LEAD STATE ({payload.get('source')}). Lead dir: {d}
+{lead_lib.settings_text()}
+{plan_line}{lead_lib.owner()}'s directives, verbatim and in order. They outrank any summary of this conversation, and a later directive overrides an earlier one. The owner retires one with `retire D<n>`. When you relay a correction to a worker, quote it with its D number, word for word:
 {ledger or '(none yet)'}
 
 Units ({d}/state.json):

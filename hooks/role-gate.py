@@ -13,7 +13,12 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import lead_lib  # noqa: E402
 
 GIT_PUSH = re.compile(r"\bgit\s+(?:-C\s+\S+\s+)?push\b")
-PR_CREATE = re.compile(r"\bgh\s+pr\s+create\b")
+# Only at a command position, so a string that mentions the command (a printf, a grep) is not an attempt to run it.
+PR_CREATE = re.compile(r"(?:^|[;&|(`]|\n|\$\()\s*gh\s+pr\s+create\b")
+# Paradev sessions started or driven by the lead run without the worker hooks: no stop gate, prose gate or ready-push.
+OUTSIDE_WORKER = re.compile(r"\b(superset|paradev)\s+(workspaces\s+create|agents\s+create|terminals\s+(send|create))\b")
+DB_WRITE = re.compile(r"\b(psql|mysql|sqlite3|pgcli)\b[\s\S]*\b(insert|update|delete|alter|drop|truncate|create)\s", re.I)
+REDIRECT = re.compile(r"(?:^|[^<>&0-9=-])(?:\d?>>?|\btee(?:\s+-a)?)\s*['\"]?([^\s'\";&|)]+)")
 DEV_WORK = re.compile(r"\b(typecheck|tsc|lint|check-format|prettier|format|jest|test|compile|git\s+(push|rebase|commit|merge|cherry-pick))\b")
 PARK_WHO = "|".join(re.escape(w) for w in {"me", "his", "her", "their", "the owner", lead_lib.owner().lower()})
 PARK = re.compile(rf"\b(you can stop|stop until|stop for now|hold (off|the push)|keep holding|wait (for|on|until) ({PARK_WHO})|until (you hear back|{PARK_WHO}))\b", re.I)
@@ -35,12 +40,9 @@ def main():
     role = lead_lib.role(payload)
     tool = payload.get("tool_name")
     if role == lead_lib.LEAD_AGENT and tool in ("Write", "Edit"):
-        path = str(pathlib.Path(payload.get("tool_input", {}).get("file_path", "")).resolve())
-        allowed = [str(lead_lib.LEADS.resolve()), str((lead_lib.CONFIG_HOME / "plans").resolve()), "/private/tmp/", "/tmp/"]
-        if lead_lib.memory_dir():
-            allowed.append(str(lead_lib.memory_dir().resolve()))
-        if not path.startswith(tuple(allowed)):
-            return lead_lib.deny(f"The lead writes only its own state under {lead_lib.LEADS} or the scratchpad. Code changes go to a pr-worker.")
+        path = payload.get("tool_input", {}).get("file_path", "")
+        if not lead_may_write(path):
+            return lead_lib.deny(f"The lead writes only its own state under {lead_lib.LEADS}, plans, memories or the scratchpad. Code changes go to a pr-worker.")
         return
     command = payload.get("tool_input", {}).get("command", "") if tool == "Bash" else ""
     lab = lead_lib.option("lab_cli").strip()
@@ -57,6 +59,13 @@ def main():
             return lead_lib.deny("The lead does not push or open PRs. Send the work to the unit's pr-worker.")
         if THREAD_REPLY.search(cmd):
             return lead_lib.deny("The PR's owner replies to and resolves its own threads. Send the finding to the owner and let it fix, reply and resolve.")
+        if OUTSIDE_WORKER.search(cmd):
+            return lead_lib.deny(f"Every unit goes to a `{lead_lib.PLUGIN}:{lead_lib.WORKER_AGENT}` agent (the Agent tool), in any repo. A session started or driven another way runs without the stop gate, prose gate, ready-push and rounds gate, and the tracker can't see whether it is running.")
+        if DB_WRITE.search(cmd):
+            return lead_lib.deny(f"The lead doesn't change data. A data change goes to a pr-worker, and a production one needs `allow-prod <unit>` from {lead_lib.owner()} in the directives.")
+        for target in REDIRECT.findall(cmd):
+            if re.search(r"[/.~]", target) and target != "/dev/null" and not target.startswith("$") and not lead_may_write(target, payload.get("cwd")):
+                return lead_lib.deny(f"The lead writes only its own state under {lead_lib.LEADS}, plans, memories or the scratchpad, from Bash too (`{target}`). Code changes go to a pr-worker.")
         return
 
     if GIT_PUSH.search(cmd) and "ready-push.sh" not in cmd:
@@ -81,13 +90,23 @@ def main():
                 return lead_lib.deny(f"PRs target {default} unless the lead recorded this stack: the unit for `{head}` in state.json needs stackOn `{base}` and a stackReason. Pass --head explicitly.")
 
 
+def lead_may_write(path, cwd=None):
+    p = pathlib.Path(path).expanduser()
+    p = p if p.is_absolute() else pathlib.Path(cwd or ".") / p
+    # Both spellings: a lead dir can be a symlink, and resolving it alone moves it outside LEADS.
+    paths = {str(p.absolute()), str(p.resolve())}
+    allowed = [str(lead_lib.LEADS), str(lead_lib.LEADS.resolve()), str(lead_lib.CONFIG_HOME / "plans"), str(lead_lib.HOME / "plans"),
+               "/private/tmp/", "/tmp/", "/private/var/folders/", *lead_lib.memory_dirs()]
+    return any(x.startswith(tuple(allowed)) for x in paths)
+
+
 ROUNDS_LIMIT = 3  # keep equal to ROUNDS_LIMIT in build.mjs
 MIN_ANALYSIS_BYTES = 300
 
 
 def rounds_gate(payload, cmd):
     """True when it denied: past ROUNDS_LIMIT review rounds with findings, a worker asks for another review only after writing its analysis."""
-    request = lead_lib.option("review_request").strip()
+    request = lead_lib.review_request()
     if not request or request.lower() not in cmd.lower() or not re.search(r"\bgh\s+(pr\s+comment|api)\b", cmd):
         return
     unit_id, d = lead_lib.brief_unit(lead_lib.first_user_text(lead_lib.own_transcript(payload)))
@@ -130,7 +149,7 @@ def park_gate(payload):
     d = lead_lib.lead_dir(payload)
     state = lead_lib.load_state(d) or {}
     for unit in state.get("units", []):
-        if unit.get("owner") != tool_input.get("to") or unit.get("status") in ("paused", "merged", "dropped") or not unit.get("pr"):
+        if unit.get("owner") != tool_input.get("to") or unit.get("status") in (*lead_lib.HOLD, *lead_lib.DONE) or not unit.get("pr"):
             continue
         try:
             pr = lead_lib.pr_state(state["repo"], unit["pr"])
@@ -139,8 +158,8 @@ def park_gate(payload):
         if pr["state"] == "red":
             return lead_lib.deny(
                 f"#{pr['number']} is red ({'; '.join(pr['actions'])}). Its owner keeps working until it is not. "
-                f"Send the blockers to fix instead. P0, P1 and data-affecting findings get fixed. Other P2s get declined with a bound, not escalated to {lead_lib.owner()}. "
-                f"If {lead_lib.owner()} didn't ask for this PR or parked it, set the unit's status to paused or dropped in {d}/state.json first, then tell the owner to stop."
+                f"Send the blockers to fix instead. Every finding the reviewer still lists gets fixed, or disproved with evidence the reviewer accepts. None is escalated to {lead_lib.owner()}. "
+                f"If {lead_lib.owner()} didn't ask for this PR or parked it, set the unit's status to paused, blocked or dropped in {d}/state.json first, then tell the owner to stop."
             )
 
 

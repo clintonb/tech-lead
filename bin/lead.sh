@@ -15,5 +15,5 @@ for a in "$@"; do
     *) args+=("$a") ;;
   esac
 done
-mkdir -p "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/leads/$PROJECT"
+mkdir -p "${TECH_LEAD_HOME:-$HOME/.claude}/leads/$PROJECT"
 LEAD_PROJECT="$PROJECT" exec claude --agent tech-lead:tech-lead --allow-dangerously-skip-permissions ${mode[@]+"${mode[@]}"} ${args[@]+"${args[@]}"}

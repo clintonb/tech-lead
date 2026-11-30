@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "${1:-.}"
 SHA=$(git rev-parse HEAD)
-MARKS="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/tech-lead/state/checks"
+MARKS="${TECH_LEAD_HOME:-$HOME/.claude}/tech-lead/state/checks"
 [[ -z "$(git status --porcelain --untracked-files=no)" ]] || { echo "check-head: commit or drop tracked changes first; the checks must see exactly what gets pushed" >&2; exit 1; }
 git fetch --quiet origin "$("$(dirname "$(realpath "$0")")/default-branch.sh" .)"
 # The repo declares its own static checks: a lint:strict:changed script set, a package.json `check` script, or an

@@ -4,6 +4,7 @@
 The prose_gate setting picks where it applies: every session (all), lead and worker sessions (lead), or nowhere (off).
 """
 import json
+import os
 import pathlib
 import re
 import shlex
@@ -36,8 +37,23 @@ def arg(tokens, *names):
     return None
 
 
+ASSIGN = re.compile(r"(?:^|[;&\n]|\bexport\s+)\s*([A-Za-z_]\w*)=(\"[^\"]*\"|'[^']*'|[^\s;&|]+)")
+
+
+def expand(value, command):
+    """Expands $VAR and ${VAR} from assignments earlier in the same command, then the hook's environment."""
+    env = dict(os.environ)
+    for name, v in ASSIGN.findall(command):
+        env[name] = os.path.expandvars(v.strip("\"'"))
+    for _ in range(3):
+        value = re.sub(r"\$\{?([A-Za-z_]\w*)\}?", lambda m: env.get(m.group(1), m.group(0)), value)
+    return os.path.expanduser(value)
+
+
 def unchecked(cwd, title, body, body_file):
     missing = []
+    if body_file is not None and "$" in body_file:
+        return [f"body file {body_file} (a variable this hook can't resolve: pass the literal path)"]
     if title is not None and not (check.MARKS / check.digest("title", title)).exists():
         missing.append("title")
     if body_file is not None:
@@ -73,6 +89,7 @@ def main():
         except ValueError:
             return deny("Couldn't parse this PR command. Put the body in a file and pass --title and --body-file plainly.")
         title, body, body_file = arg(tokens, "--title", "-t"), arg(tokens, "--body", "-b"), arg(tokens, "--body-file", "-F")
+        body_file = expand(body_file, data["command"]) if body_file else body_file
         if m.group(1) == "create" and (title is None or (body is None and body_file is None)):
             return deny("Open PRs with an explicit --title and --body-file, both checked by prose-check.py. " + HOW)
     elif MCP_WRITE.match(tool):

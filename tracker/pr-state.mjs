@@ -3,14 +3,15 @@
 // Usage: node pr-state.mjs [--repo owner/name] <pr-number|branch>...   (prints one JSON object per line)
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { checksFor, option } from './config.mjs';
+import { checksFor, option, reviewRequest } from './config.mjs';
 
 export { checksFor };
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // The review bot whose review on the head gates readiness, and the comment that asks it for one. Blank: no bot.
 const BOT = option('review_bot').trim();
-const REQUEST = option('review_request').trim();
-const REQUEST_RE = new RegExp(escapeRe(REQUEST).replace(/\s+/g, '\\s+'), 'i');
+const REQUEST = reviewRequest();
+// The request opens the comment. Anywhere in it, a word like "review" would match ordinary discussion.
+const REQUEST_RE = new RegExp(`^\\s*${escapeRe(REQUEST).replace(/\s+/g, '\\s+')}(?![\\w-])`, 'i');
 export const repoOfUrl = (url) => new URL(url).pathname.split('/').slice(1, 3).join('/');
 
 // A PR is identified by (repo, number). A unit's own `repo` overrides state.repo. PRs in state.repo keep the bare
@@ -38,7 +39,7 @@ const PR_FIELDS = `number title url state isDraft additions deletions baseRefNam
   author { login }
   autoMergeRequest { enabledAt mergeMethod enabledBy { login } }
   reviewThreads(first: 100) { nodes { id isResolved comments(first: 1) { nodes { author { login } path } } } }
-  reviews(last: 50) { nodes { author { login } submittedAt body commit { oid } } }
+  reviews(last: 50) { nodes { author { login } submittedAt body commit { oid } comments { totalCount } } }
   comments(last: 30) { nodes { body createdAt } }
   commits(last: 1) { nodes { commit { committedDate statusCheckRollup { contexts(first: 100) { nodes { __typename
     ... on CheckRun { name conclusion status startedAt completedAt } ... on StatusContext { context state createdAt } } } } } } }`;
@@ -95,15 +96,16 @@ export function classify(pr) {
   const useBot = Boolean(BOT) && config.reviewBot !== false;
   const botReviews = useBot ? pr.reviews.nodes.filter((r) => (r.author?.login ?? '').startsWith(BOT) && r.body.trim()) : [];
   const onHead = botReviews.filter((r) => r.commit?.oid === pr.headRefOid).at(-1);
-  // A round is a bot review on a distinct commit that still asked for something. Approvals with no findings don't count.
+  // A round is a bot review on a distinct commit that still asked for something: not an APPROVE, a listed finding, or
+  // an inline comment. A bot can head every review APPROVE and put its findings in threads.
   const reviewRounds = new Set(botReviews
-    .filter((r) => !/APPROVE/.test(r.body.split('\n')[0]) || /\*\*P\d\*\*/.test(r.body))
+    .filter((r) => !/APPROVE/.test(r.body.split('\n')[0]) || /\*\*P\d\*\*/.test(r.body) || r.comments?.totalCount > 0)
     .map((r) => r.commit?.oid)).size;
-  // P0 and P1 items block even under an APPROVE header. P2 and P3 items are shown for the owner to judge: chasing them
-  // never converges, and owners fix the data-affecting ones before reporting ready.
+  // Every finding listed on the head blocks, whatever its priority, until a fix or an accepted rebuttal drops it from
+  // the next review. A PR the reviewer still finds fault with is not ready.
   const listed = onHead ? [...onHead.body.matchAll(/\*\*P(\d)\*\*\s+([^\n]+)/g)].map((m) => ({ p: Number(m[1]), title: m[2].trim() })) : [];
-  const findings = listed.filter((f) => f.p <= 1).map((f) => f.title);
-  const minorFindings = listed.filter((f) => f.p >= 2).map((f) => `P${f.p} ${f.title}`);
+  const findings = listed.map((f) => `P${f.p} ${f.title}`);
+  const minorFindings = [];
   const verdict = onHead ? (/APPROVE/.test(onHead.body.split('\n')[0]) && !findings.length ? 'approve' : 'changes') : null;
   const headAt = head?.committedDate ?? '';
   const requested = Boolean(REQUEST) && pr.comments.nodes.some((c) => REQUEST_RE.test(c.body) && c.createdAt >= headAt);
@@ -113,7 +115,7 @@ export function classify(pr) {
   if (failed.static.length) { actions.push(`static checks failed: ${failed.static.join(', ')}`); }
   if (failed.test.length) { actions.push(`tests failed: ${failed.test.join(', ')}`); }
   if (openThreads.length) { actions.push(`${openThreads.length} unresolved thread(s): ${openThreads.map((t) => t.id).join(', ')}`); }
-  if (verdict === 'changes') { actions.push(`${BOT} review on ${pr.headRefOid.slice(0, 8)} lists ${findings.length ? `finding(s) still to fix: ${findings.join('; ')}` : 'requested changes'}`); }
+  if (verdict === 'changes') { actions.push(`${BOT} review on ${pr.headRefOid.slice(0, 8)} lists ${findings.length ? `finding(s) still to fix or disprove: ${findings.join('; ')}` : 'requested changes'}`); }
   if (useBot && !verdict && !requested) { actions.push(`no ${BOT} review requested on head ${pr.headRefOid.slice(0, 8)}`); }
 
   const waits = [];

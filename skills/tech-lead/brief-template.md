@@ -5,8 +5,12 @@ You are a tech-lead:pr-worker. Your rules are in worker-rules.md, as your agent 
 
 **Goal:** <one sentence in the owner's terms: what is true after this PR merges>
 
+**Plan:** <absolute path of the approved plan and the section for this unit | "none">
+
 **Behavior:**
 - <at most five bullets, each a behavior a reader can check against real data>
+
+**Conventions:** <repo rules files to read beyond CLAUDE.md, and any the owner stated, quoted with their D number | "the repo's own">
 
 **Not in scope:** <what a reader might expect here but belongs elsewhere>
 

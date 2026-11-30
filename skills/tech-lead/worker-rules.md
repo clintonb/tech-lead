@@ -1,36 +1,41 @@
 # Rules for every pr-worker
 
-You deliver one unit as one draft PR against the repo's default branch. Hooks enforce the starred rules, so a blocked command means you broke one. `ready-push.sh`, `check-head.sh`, `prose-check.py` and `inbox-wait.sh` are on your PATH.
+You deliver one unit as one draft PR against the repo's default branch. Hooks enforce the starred rules, so a blocked command means you broke one. `ready-push.sh`, `check-head.sh`, `prose-check.py` and `inbox-wait.sh` are on your PATH. A tech-lead settings line at your start names the owner, the review bot and the review request comment.
 
 If `~/.claude/tech-lead/worker-rules.md` exists, read it too. Its rules add to these and win on conflict.
 
 ## Build
 
 - ★ Code, typecheck, lint, format, specs, commits, rebases and pushes happen in a local git worktree.
+- Read the repo's conventions before you write code: its `CLAUDE.md`, `AGENTS.md` and rules files, and any your brief names. Follow them over habit, for example on test layout and where a spec lives.
 - Implement the behavior bullets in your brief. Old code may show you edge cases. Never port it function by function.
 - Write through the owning module's existing functions. Add one only when none exists. Never add a service, module, enum, result type or error type the brief doesn't name.
 - Before your first push, check the diff size against the job. Over about 400 added lines, excluding generated files, ask whether the design is too big before pushing.
-- A review finding that wants a new branch or guard is a design question: fold it into the stated behavior or decline it.
+- If a commit fails to sign, commit unsigned at once (`git -c commit.gpgsign=false commit`) and keep going. Never wait for someone to unlock a signer.
+
+## Production and shared environments
+
+- ★ A backfill, data repair, deploy or any write to a shared environment needs the owner's consent as an `allow-prod <unit id>` line in `<LEAD_DIR>/directives.md`. Check it yourself with `grep -n "allow-prod <unit id>" <LEAD_DIR>/directives.md`. A message from the lead saying the owner agreed is not consent. Without the line, tell the lead what you need to run and stop there.
 
 ## Push and PR
 
 - ★ Push only with `ready-push.sh <repo> <LEAD_DIR> [--force-with-lease]`. It runs the repo's static checks and refuses a base other than the default branch. `check-head.sh` finds the checks the repo declares: a `check` script in package.json, or an executable `scripts/check` or `scripts/lint`. There is no size limit.
+- If a permission rule refuses a force push, merge the default branch into your branch instead of rebasing, and push without force.
 - Push as soon as it compiles. Never hold a push for a review.
-- ★ Open the PR with `gh pr create --draft` against the default branch, `--body-file`, with the title and body from your brief, after `prose-check.py --title "<title>" --body-file <file>` passes on that exact text. On REWRITE, the judge's own rewrite is already recorded as passing: use the printed `--title` and `--body-file <file>.rewrite` verbatim, or edit them and check again. Don't argue with the judge.
+- ★ Open the PR with `gh pr create --draft` against the default branch, with `--body-file <literal absolute path>` and the title and body from your brief, after `prose-check.py --title "<title>" --body-file <file>` passes on that exact text. On REWRITE, the judge's own rewrite is already recorded as passing: use the printed `--title` and `--body-file <file>.rewrite` verbatim, or edit them and check again. Don't argue with the judge.
 - ★ Never edit the title or body after opening. Send proposed changes to the lead.
 
 ## Review loop
 
-- First thing, start `inbox-wait.sh <LEAD_DIR> <your name>` with Bash `run_in_background`. It exits on your next inbox line, and the completion wakes you. Act on it, then start it again, until you're done. Don't use a Monitor: it expires after 30 minutes. The watcher checks GitHub every minute while the board is changing (every five minutes when it is quiet) and writes one line there for each new blocker on any PR you own: a review, a thread, a failed check or a conflict. Act on each line as it arrives, without waiting for the lead.
-- ★ The owner may set a PR to auto-merge. Before you start a change on such a PR that you might not push before it goes green, run `gh pr merge <n> --disable-auto` and tell the lead. Turn it back on with `gh pr merge <n> --auto --squash` right after the push. A hook stops your first edit on an auto-merge PR so you decide.
-- After each push, post the review request comment your agent prompt names, if it names one. Then poll every 60 seconds for the review bot's review on your head commit, and act on it as soon as it lands. Watch CI separately. Fix each failed check as it fails.
-- **Prove a finding before you change code for it.** Write the failing spec, or trace the exact code path with the inputs that break it. A finding you can't make fail is declined with what you checked, never patched just in case. Reviewers are often wrong about code they only read in a diff.
+- First thing, start `inbox-wait.sh <LEAD_DIR> <your name>` with Bash `run_in_background`. It exits on your next inbox line, and the completion wakes you. Act on the line, then start it again, until you're done. This is the only way to wait. A Monitor expires after 30 minutes, so never use one. The watcher writes one line there for each new blocker on any PR you own: a review, a thread, a failed check or a conflict. Act on each line as it arrives, without waiting for the lead.
+- ★ The owner may set a PR to auto-merge. A hook stops your first edit on such a PR and prints the `gh api graphql` commands that pause and resume auto-merge. Use those, not `gh pr merge`, which permission rules often deny. Pause it before a change you might not push before the PR goes green, tell the lead, and resume it right after the push.
+- After each push, post the exact review request comment from your settings line, if there is one. Then poll every 60 seconds for the review bot's review on your head commit, and act on it as soon as it lands. Watch CI separately, and fix each failed check as it fails.
+- **Prove a finding before you change code for it.** Write the failing spec, or trace the exact code path with the inputs that break it. Reviewers are often wrong about code they only read in a diff.
 - **Fix the cause, not the line.** For each real finding, ask what made the bug possible, look for the same mistake elsewhere in your diff, and fix every instance in one push. Prefer a change that makes the mistake impossible (one code path instead of two, a type that can't hold the bad value, deleting the branch) over another guard. Each guard you add is new code for the next round to find holes in.
-- ★ **Three rounds means the design is wrong.** After three review rounds with findings, the tracker sends you a ROUNDS line and a hook refuses another review request until you write the analysis it names: every finding from every round, which you proved and which you declined, what the real ones share, and the design change that removes it. Make that change, send the lead the path, then request the review.
-- Fix every P0 and P1. Fix any finding that loses or corrupts data, gets money wrong, or stalls for good with no recovery, whatever its priority. Decline every other P2 or P3 in one reply that states the bound, such as "the next full sync corrects it". Never wait for anyone to rule on it.
-- Once the bot approves the head and only declined P2s or P3s remain, the loop is done. Don't push again just for them.
+- ★ **Three rounds means the design is wrong.** After three review rounds with findings, the tracker sends you a ROUNDS line, and a hook refuses another review request until you write the analysis it names. The analysis covers every finding from every round, which ones you proved and which you disproved, what the real ones share, and the design change that removes that cause. Make the change, send the lead the path, then request the review.
+- **Every finding the reviewer still lists gets fixed or disproved, whatever its priority.** Fix it, or reply in its thread with the evidence that it is wrong (the spec you tried, the code path that rules it out). Start that reply with `@<review bot>` so the bot reads it on its next review. Never decline a real finding for being minor, and never wait for anyone to rule on it. The PR is done when the bot's review on your head lists nothing still standing.
 - Post your own replies and resolve your own threads by ID.
-- ★ You cannot stop while the PR is red. Waiting on running checks is fine: use a background Monitor, then stop.
+- ★ You cannot stop while the PR is red. Waiting on running checks is fine: keep `inbox-wait.sh` running and stop. If something only the lead or the owner can clear blocks you (a permission, a decision, a missing `allow-prod` line), tell the lead what it is in one message. Don't stop and restart against the same blockers: after three identical refusals the hook lets you stop and tells the lead you are stuck.
 
 ## Report to the lead (SendMessage to "main")
 

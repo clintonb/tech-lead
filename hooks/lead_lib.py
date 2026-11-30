@@ -1,19 +1,22 @@
 import datetime
+import glob
 import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BIN = ROOT / "bin"
 TRACKER = ROOT / "tracker"
 CONFIG_HOME = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude")
-# Personal files (config.json, checks.json, *-rules.md, pr-writing.md) and pass records. Kept outside the plugin,
-# whose directory is replaced on every update.
-DATA = CONFIG_HOME / "tech-lead"
+# Leads, personal files, saved settings and pass records stay in one place whichever CLAUDE_CONFIG_DIR a session runs
+# under. A lead resumed under another config dir otherwise gets a second, empty lead dir and lost settings.
+HOME = pathlib.Path(os.environ.get("TECH_LEAD_HOME") or pathlib.Path.home() / ".claude").expanduser()
+DATA = HOME / "tech-lead"
 STATE = DATA / "state"
-LEADS = CONFIG_HOME / "leads"
+LEADS = HOME / "leads"
 PLUGIN = "tech-lead"
 LEAD_AGENT = "tech-lead"
 WORKER_AGENT = "pr-worker"
@@ -40,16 +43,25 @@ def _saved():
         return {}
 
 
+def _env(key):
+    v = os.environ.get(f"CLAUDE_PLUGIN_OPTION_{key.upper()}")
+    # An unconfigured plugin can pass the placeholder itself through.
+    return None if v is None or "${user_config." in v else v
+
+
 def option(key):
-    env = os.environ.get(f"CLAUDE_PLUGIN_OPTION_{key.upper()}")
+    env = _env(key)
     if env is not None:
         return env
     return _saved().get(key, OPTIONS[key])
 
 
 def save_options():
-    values = {k: os.environ[f"CLAUDE_PLUGIN_OPTION_{k.upper()}"] for k in OPTIONS if f"CLAUDE_PLUGIN_OPTION_{k.upper()}" in os.environ}
-    if not values or values == _saved():
+    """Merges this session's settings into DATA/config.json, so a session under a config dir where the plugin was never
+    configured still finds them."""
+    saved = _saved()
+    values = {**saved, **{k: v for k in OPTIONS if (v := _env(k)) is not None}}
+    if values == saved:
         return
     DATA.mkdir(parents=True, exist_ok=True)
     tmp = DATA / "config.json.tmp"
@@ -61,9 +73,61 @@ def owner():
     return option("owner_name") or OPTIONS["owner_name"]
 
 
+def configured():
+    return bool(option("owner_name").strip()) and option("owner_name") != OPTIONS["owner_name"]
+
+
+def review_request():
+    """The comment that asks the review bot for a review. A request that doesn't mention the bot gets the mention, since a
+    bare word like "review" neither reaches the bot nor tells a request apart from any comment containing it."""
+    bot, req = option("review_bot").strip(), option("review_request").strip()
+    if bot and "@" not in req:
+        return f"@{bot} {req or 'review'}"
+    return req
+
+
+def settings_text():
+    bot = option("review_bot").strip()
+    return (f"Owner: {owner()}. Review bot: {bot or 'none'}. Review request comment: "
+            f"{('`' + review_request() + '`') if review_request() else 'none'}.")
+
+
+def node():
+    """A node binary that runs. A shell-function wrapper such as nvm's leaves a bare `node` on PATH that fails outside an
+    interactive shell."""
+    nvm = sorted(glob.glob(os.path.expanduser("~/.nvm/versions/node/v*/bin/node")),
+                 key=lambda p: [int(x) for x in re.findall(r"\d+", p.split("/versions/node/")[1])[:3]])
+    for c in [os.environ.get("TECH_LEAD_NODE"), shutil.which("node"), *reversed(nvm), "/opt/homebrew/bin/node", "/usr/local/bin/node"]:
+        if not c or not os.access(c, os.X_OK):
+            continue
+        try:
+            if subprocess.run([c, "-e", "0"], capture_output=True, timeout=10).returncode == 0:
+                return c
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return "node"
+
+
+HOLD = ("paused", "blocked")
+DONE = ("merged", "dropped")
+
+
+def closed(state):
+    """A project the owner closed: no gate keeps its lead or workers going."""
+    return bool((state or {}).get("closed"))
+
+
 def memory_dir():
     m = option("memory_dir").strip()
     return pathlib.Path(m).expanduser() if m else None
+
+
+def memory_dirs():
+    """Where a lead may write memories: the memory_dir setting, and Claude Code's own per-project memory dirs."""
+    dirs = [str(memory_dir().resolve())] if memory_dir() else []
+    for home in {CONFIG_HOME, HOME}:
+        dirs += [p for p in glob.glob(str(home / "projects" / "*" / "memory"))]
+    return dirs
 
 
 def bare(kind):
@@ -119,6 +183,65 @@ def directives(d):
     return p.read_text() if p.exists() else ""
 
 
+def append_directive(d, text, source=""):
+    with open(pathlib.Path(d) / "directives.md", "a") as f:
+        f.write(f"\n### {now_local()}{source}\n{text}\n")
+
+
+def numbered_directives(d):
+    """[(n, header, text)] in ledger order, numbered D1, D2, ... for `retire D<n>`."""
+    parts = re.split(r"(?m)^### (.*)$", directives(d))
+    return [(i + 1, parts[k].strip(), parts[k + 1].strip()) for i, k in enumerate(range(1, len(parts) - 1, 2))]
+
+
+RETIRE = re.compile(r"\bretire\s+((?:D\d+[\s,]*(?:and\s+)?)+)", re.I)
+
+
+def retired(entries):
+    """{n: retiring n} for each directive the owner retired with a later `retire D<n>` line."""
+    out = {}
+    for n, _, text in entries:
+        for m in RETIRE.finditer(text):
+            for r in re.findall(r"D(\d+)", m.group(1), re.I):
+                out[int(r)] = n
+    return out
+
+
+PLAN_FEEDBACK = re.compile(r"the user said:\n([\s\S]*?)(?:\n\nNote: The user's next message|$)")
+
+
+def capture_plan_feedback(d, transcript_path):
+    """Appends feedback the owner gave while rejecting a tool call, such as a plan, to the ledger. UserPromptSubmit never
+    sees that text: it arrives as a tool_result. Reads only the part of the transcript not read before."""
+    if not transcript_path:
+        return
+    mark = pathlib.Path(d) / ".feedback.offset"
+    try:
+        size = os.path.getsize(transcript_path)
+        seen = int(mark.read_text().split()[1]) if mark.exists() and mark.read_text().split()[0] == transcript_path else 0
+    except (OSError, ValueError, IndexError):
+        return
+    seen = 0 if seen > size else seen
+    with open(transcript_path, "rb") as f:
+        f.seek(seen)
+        chunk = f.read()
+    end = chunk.rfind(b"\n") + 1
+    for line in chunk[:end].splitlines():
+        if b"user-rejected" not in line or b"the user said:" not in line:
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        for c in (row.get("message") or {}).get("content") or []:
+            body = c.get("content") if isinstance(c, dict) and c.get("type") == "tool_result" else None
+            body = "\n".join(x.get("text", "") for x in body if isinstance(x, dict)) if isinstance(body, list) else body
+            m = PLAN_FEEDBACK.search(body or "")
+            if m and m.group(1).strip():
+                append_directive(d, m.group(1).strip(), " (feedback on a rejected tool call)")
+    mark.write_text(f"{transcript_path} {seen + end}")
+
+
 def allowed(d, kind, branch):
     """True when the owner wrote `allow-<kind> <branch>` in a directive. Only human prompts reach the ledger."""
     return re.search(rf"(?im)^.*\ballow-{kind}\s+{re.escape(branch)}\b", directives(d)) is not None
@@ -161,7 +284,7 @@ def find_unit(state, unit_id):
 
 def pr_state(repo, ref):
     out = subprocess.run(
-        ["node", str(TRACKER / "pr-state.mjs"), "--repo", repo, str(ref)],
+        [node(), str(TRACKER / "pr-state.mjs"), "--repo", repo, str(ref)],
         capture_output=True, text=True, timeout=60,
     )
     if out.returncode != 0 or not out.stdout.strip():
@@ -171,7 +294,7 @@ def pr_state(repo, ref):
 
 def tracker_json(d):
     out = subprocess.run(
-        ["node", str(TRACKER / "build.mjs"), str(d), "--json"],
+        [node(), str(TRACKER / "build.mjs"), str(d), "--json"],
         capture_output=True, text=True, timeout=120,
     )
     if out.returncode != 0:
@@ -231,11 +354,13 @@ def ensure_watcher(d):
     if os.environ.get("TECH_LEAD_NO_WATCHER"):
         return False
     d = str(d).rstrip("/")
-    running = subprocess.run(["pgrep", "-f", f"^node .*build.mjs {d} --watch"], capture_output=True, text=True).stdout.strip()
+    if closed(load_state(d)):
+        return False
+    running = subprocess.run(["pgrep", "-f", f"build.mjs {d} --watch"], capture_output=True, text=True).stdout.strip()
     if running:
         return False
     log = open(f"{d}/watcher.log", "a")
-    subprocess.Popen(["node", str(TRACKER / "build.mjs"), d, "--watch", "--publish"], stdout=log, stderr=log,
+    subprocess.Popen([node(), str(TRACKER / "build.mjs"), d, "--watch", "--publish"], stdout=log, stderr=log,
                      stdin=subprocess.DEVNULL, start_new_session=True)
     return True
 

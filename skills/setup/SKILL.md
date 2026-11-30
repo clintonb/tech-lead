@@ -24,7 +24,16 @@ Re-running this skill updates the files. Write each file whole, so a re-run give
 
 ### 1. Show the settings
 
-Read `~/.claude/tech-lead/config.json`, which a hook copies from the plugin settings at session start. Show each value. If the file is missing or a value looks wrong, tell the user to run `/plugin configure tech-lead@tech-lead`, then start a new session so the copy refreshes. Don't edit `config.json` yourself: the next session overwrites it.
+Read `~/.claude/tech-lead/config.json`, which a hook merges from the plugin settings at session start. Show each value. If the file is missing or a value looks wrong, tell the user to run `/plugin configure tech-lead@tech-lead`, then start a new session so the copy refreshes. Don't edit `config.json` yourself: the next session overwrites it.
+
+Then check these, because each one broke a real lead:
+
+- **One state home.** Leads, personal files and the saved settings live in `~/.claude/` (or `$TECH_LEAD_HOME`) whatever `CLAUDE_CONFIG_DIR` a session uses, so every config dir shares them. If the user runs Claude Code under more than one config dir (`echo $CLAUDE_CONFIG_DIR`, or aliases such as `~/.claude-work`), tell them the plugin must be installed and enabled in each one. Settings configured in only one of them reach the others through `config.json`.
+- **Review request.** With a review bot set, the request comment must mention it (`@<bot> review`). A bare word like `review` reaches no bot. The plugin adds the mention when it is missing, but the setting should say what is posted.
+- **Memory directory.** Without one, leads get no prompt to save corrections. Suggest the user's existing memory directory, such as Claude Code's `~/.claude/projects/<project>/memory`.
+- **Node.** Run `node -e 0` from a plain non-interactive shell (`env -i HOME=$HOME PATH=/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin bash -c 'command -v node'`). If `node` is only an nvm shell function, the hooks fall back to the newest `~/.nvm/versions/node/*/bin/node`. Set `TECH_LEAD_NODE` to pin another.
+- **Publisher.** With `tracker_publisher` set to `superset`, check `superset --version` and that the CLI is signed in. A failed publish keeps the local page and retries every 30 minutes.
+- **Permission rules.** List the user's deny rules that touch the workers' path: `git push --force`, `gh pr merge`, `gh api`. Workers pause auto-merge through `gh api graphql` and merge the default branch in when a force push is refused, so a deny rule on `gh api` breaks that.
 
 ### 2. PR writing standard
 

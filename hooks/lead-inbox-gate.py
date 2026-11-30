@@ -39,6 +39,9 @@ def main():
     if lead_lib.role(payload) != lead_lib.LEAD_AGENT or payload.get("stop_hook_active"):
         return
     d = lead_lib.lead_dir(payload)
+    lead_lib.capture_plan_feedback(d, payload.get("transcript_path"))
+    if lead_lib.closed(lead_lib.load_state(d)):
+        return
     # The lead just worked, so a watcher that paused for lack of work starts again.
     if (d / "state.json").exists():
         lead_lib.ensure_watcher(d)

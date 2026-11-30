@@ -24,6 +24,10 @@ const IDLE_TICKS = 2;
 // A conflict needs only a rebase; other blockers can need real work before the next push.
 const STALE_CONFLICT_MS = 10 * 60 * 1000;
 const STALE_MS = 30 * 60 * 1000;
+// A head that stays red after this many STALE lines needs something only the lead or owner can clear. More lines are noise.
+const STALE_MAX = 2;
+const MERGED_DAYS = 3;
+const HOLD = ['paused', 'blocked'];
 // From this many review rounds with findings, another request needs a written analysis first (role-gate.py).
 export const ROUNDS_LIMIT = 3;
 
@@ -34,7 +38,9 @@ const readJson = (p, fallback) => (existsSync(p) ? JSON.parse(readFileSync(p, 'u
 function discover(state, repo) {
   if (!state.branchPrefixes?.length) { return []; }
   const out = execFileSync('gh', ['pr', 'list', '--repo', repo, '--state', 'open', '--author', '@me', '--limit', '200', '--json', 'number,headRefName'], { encoding: 'utf8' });
-  return JSON.parse(out).filter((p) => state.branchPrefixes.some((b) => p.headRefName.startsWith(b))).map((p) => p.number);
+  // A prefix ends at a separator, so `me/vor-2187` doesn't also claim `me/vor-21870-...`.
+  const claims = (b, ref) => ref.startsWith(b) && (/[-/_]$/.test(b) || ref.length === b.length || /[-/_]/.test(ref[b.length]));
+  return JSON.parse(out).filter((p) => state.branchPrefixes.some((b) => claims(b, p.headRefName))).map((p) => p.number);
 }
 
 // GitHub stacks that contain at least one of the given PRs, bottom first.
@@ -52,11 +58,12 @@ function fetchStacks(repo, numbers) {
 export function collect(dir) {
   const state = readJson(join(dir, 'state.json'), null);
   if (!state) { throw new Error(`${dir}/state.json is missing`); }
+  state.units ??= [];
 
   const repos = [...new Set([state.repo, ...state.units.map((u) => unitRepo(state, u))])];
   const fetched = repos.flatMap((repo) => {
     const units = state.units.filter((u) => unitRepo(state, u) === repo);
-    const refs = [...new Set([...units.map((u) => u.pr ?? u.branch).filter(Boolean).map(String), ...discover(state, repo).map(String)])];
+    const refs = [...new Set([...units.map((u) => u.pr ?? u.branch).filter(Boolean).map(String), ...(repo === state.repo ? discover(state, repo) : []).map(String)])];
     return refs.length ? fetchPrs(refs, repo) : [];
   });
   const live = liveOwners(dir);
@@ -70,7 +77,8 @@ export function collect(dir) {
     const unit = state.units.find((u) => unitRepo(state, u) === c.repo && (String(u.pr) === String(c.number) || u.branch === c.branch));
     c.unit = unit?.id ?? null;
     c.owner = unit?.owner ?? null;
-    c.paused = unit?.status === 'paused';
+    c.paused = HOLD.includes(unit?.status);
+    c.status = unit?.status ?? null;
     c.ownerLive = Boolean(c.owner && live.has(c.owner));
     const rb = rebaseLog[c.key];
     const conflict = `conflicts with ${c.base}`;
@@ -132,27 +140,32 @@ ${ansRows.length ? `<details open><summary>Answered in the last ${ANSWERED_DAYS}
 }
 
 function render(view, questions = [], note = '') {
-  const { state, awaiting, autoMerging, inProgress, notStarted, stacks } = view;
+  const { state, awaiting, autoMerging, inProgress, notStarted, stacks, merged } = view;
   const STATE_LABEL = { red: 'blocked', waiting: 'checks running', yellow: 'tests running', green: 'green', merged: 'merged', open: 'open', closed: 'closed' };
   const stackItems = stacks.map((st) => `<li><a href="${esc(st.url)}">Stack #${st.number}</a> onto ${esc(st.base)}, merge bottom first: ${st.prs.map((sp) => `<a href="https://github.com/${esc(st.repo)}/pull/${sp.number}">${esc(sp.label)}</a> ${esc(sp.title)} <small>(${esc(STATE_LABEL[sp.trackerState] ?? sp.trackerState)})</small>`).join(' &rarr; ')}</li>`);
   const lab = (p) => esc(state.units.find((u) => u.id === p.unit)?.lab ?? 'not run');
-  const awaitRows = awaiting.map((p) => `<tr><td>${prCell(p)}</td><td>${p.state === 'green' ? 'All checks green' : `Tests running (${p.testsRunning.length})`}</td><td class="num">${size(p)}</td><td>${lab(p)}</td><td>${p.minorFindings?.length ? esc(p.minorFindings.join('; ')) : ''}</td><td>${pt(p.pushedAt)}</td></tr>`);
+  const awaitRows = awaiting.map((p) => `<tr><td>${prCell(p)}</td><td>${p.state === 'green' ? 'All checks green' : `Tests running (${p.testsRunning.length})`}</td><td class="num">${size(p)}</td><td>${lab(p)}</td><td>${pt(p.pushedAt)}</td></tr>`);
   const progRows = inProgress
     .map((p) => `<tr class="${p.state === 'red' && !p.ownerLive ? 'orphan' : ''}"><td>${prCell(p)}</td><td>${esc(p.owner ?? 'no owner')}${p.owner && !p.ownerLive ? ' <strong>(not running)</strong>' : ''}</td><td>${p.paused ? '<strong>Paused.</strong> ' : ''}${p.autoMerge ? '<strong>Auto-merge on.</strong> ' : ''}${esc([...p.actions, ...p.waits].join('; '))}</td><td class="num">${size(p)}</td></tr>`);
   const autoRows = autoMerging.map((p) => `<tr><td>${prCell(p)}</td><td>${p.state === 'green' ? 'All checks green' : p.state === 'yellow' ? `Tests running (${p.testsRunning.length})` : esc(p.waits.join('; '))}</td><td>${esc(p.autoMerge.method.toLowerCase())}${p.autoMerge.by ? ` by ${esc(p.autoMerge.by)}` : ''}<br><small>${pt(p.autoMerge.enabledAt)}</small></td><td class="num">${size(p)}</td></tr>`);
-  const todo = notStarted.map((u) => `<li>${esc(u.title ?? u.id)}${u.owner ? ` (${esc(u.owner)})` : ''}</li>`);
+  const todo = notStarted.map((u) => `<li>${esc(u.title ?? u.id)}${u.owner ? ` (${esc(u.owner)})` : ''}${HOLD.includes(u.status) ? ` <small>${esc(u.status)}${u.blockedOn ? ` on ${esc(u.blockedOn)}` : ''}</small>` : ''}</li>`);
+  const cutoff = Date.now() - MERGED_DAYS * 86400e3;
+  const mergedItems = merged
+    .filter((u) => u.pr && u.status !== 'dropped' && (!u.mergedAt || Date.parse(u.mergedAt) >= cutoff))
+    .map((u) => `<li><a href="https://github.com/${esc(u.repo ?? state.repo)}/pull/${u.pr}">${esc(prLabel(state, u.repo ?? state.repo, u.pr))}</a> ${esc(u.title ?? u.id)}</li>`);
   return `
 <h1>${esc(state.title)}</h1>
 ${note ? `<p class="warn"><strong>${esc(note)}</strong></p>` : ''}
 ${renderQuestions(questions)}
 <h2>Awaiting ${esc(ownerName())} (${awaiting.length})</h2>
-${awaitRows.length ? `<div class="wide"><table><tr><th>PR</th><th>CI</th><th>Size</th><th>Lab</th><th>Declined P2/P3 on head</th><th>Last push</th></tr>${awaitRows.join('')}</table></div>` : '<p class="lede">Nothing is ready for review.</p>'}
+${awaitRows.length ? `<div class="wide"><table><tr><th>PR</th><th>CI</th><th>Size</th><th>Lab</th><th>Last push</th></tr>${awaitRows.join('')}</table></div>` : '<p class="lede">Nothing is ready for review.</p>'}
 <h2>Auto-merging (${autoMerging.length})</h2>
 ${autoRows.length ? `<div class="wide"><table><tr><th>PR</th><th>CI</th><th>Auto-merge</th><th>Size</th></tr>${autoRows.join('')}</table></div>` : '<p class="lede">None.</p>'}
 <h2>In progress (${inProgress.length})</h2>
 ${progRows.length ? `<div class="wide"><table><tr><th>PR</th><th>Owner</th><th>Blockers</th><th>Size</th></tr>${progRows.join('')}</table></div>` : '<p class="lede">None.</p>'}
 ${stackItems.length ? `<h2>Stacks (${stackItems.length})</h2><ul>${stackItems.join('')}</ul>` : ''}
-${todo.length ? `<h2>Not started (${todo.length})</h2><ul>${todo.join('')}</ul>` : ''}`;
+${todo.length ? `<h2>Not started (${todo.length})</h2><ul>${todo.join('')}</ul>` : ''}
+${mergedItems.length ? `<h2>Merged (${mergedItems.length})</h2><ul>${mergedItems.join('')}</ul>` : ''}`;
 }
 
 const STYLE = `<style>
@@ -166,6 +179,10 @@ const STYLE = `<style>
   .warn { color: #b4531f; }
   summary { cursor: pointer; color: var(--sp-muted, #666); margin: 0.5rem 0; }
   tr.orphan td { background: rgba(220, 60, 40, 0.08); }
+  .shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr)); gap: 1rem; }
+  .shots figure { margin: 0; }
+  .shots img { width: 100%; height: auto; border: 1px solid var(--sp-border, #ddd); border-radius: 4px; }
+  .shots figcaption { font-size: 0.85rem; color: var(--sp-muted, #666); margin-top: 0.25rem; }
 </style>`;
 
 // Appends one line per new blocker to <dir>/inbox/<owner>.log, or inbox/lead.log when the owner is not running.
@@ -192,6 +209,10 @@ function watch(dir) {
       delay = quiet >= QUIET_TICKS ? SLOW_MS : FAST_MS;
       limited = 0;
       idleTicks = noWork(dir, view) ? idleTicks + 1 : 0;
+      if (view.state.closed) {
+        log('stopped: the project is closed');
+        process.exit(0);
+      }
       if (idleTicks >= IDLE_TICKS) {
         const note = `Paused ${pt(new Date().toISOString())}: no worker is running, no PR needs action or has checks running, and the lead is idle. The tracker resumes when the lead is next active.`;
         try { build(dir, { publish: true, note }); } catch (e) { log(`pause publish failed: ${e.message.split('\n')[0]}`); }
@@ -255,17 +276,20 @@ export function notify(dir, view) {
       // One line per new blocker is not enough: a routed blocker can still sit unworked, so a red head that
       // hasn't moved escalates to the lead until it does.
       const limit = p.actions.some((a) => a.startsWith('conflicts with')) ? STALE_CONFLICT_MS : STALE_MS;
-      const [head, since, warned] = (prev[`red:${p.key}`] ?? '').split(' ');
+      const [head, since, warned, count] = (prev[`red:${p.key}`] ?? '').split(' ');
       const start = head === p.head ? Number(since) : Date.parse(at);
       const lastWarn = head === p.head ? Number(warned || 0) : 0;
+      let warnings = head === p.head ? Number(count || 0) : 0;
       const now = Date.parse(at);
       let warnedAt = lastWarn;
-      if (now - start >= limit && now - (lastWarn || start) >= limit) {
+      if (warnings < STALE_MAX && now - start >= limit && now - (lastWarn || start) >= limit) {
+        warnings++;
         const mins = Math.round((now - start) / 60000);
-        send('lead', `STALE ${p.label} ${p.url} has been red for ${mins} min with no new push (owner ${p.owner ?? 'none'}): ${p.actions.join('; ')}. Messages are not reaching a fix. Spawn a dedicated pr-worker for this PR alone now, and stop the old owner from touching its branch.`);
+        const last = warnings === STALE_MAX ? ' This is the last STALE line for this head: if a worker is on it and still not pushing, find what it is blocked on (a signer, a permission, a decision) and clear that.' : '';
+        send('lead', `STALE ${p.label} ${p.url} has been red for ${mins} min with no new push (owner ${p.owner ?? 'none'}): ${p.actions.join('; ')}. Messages are not reaching a fix. Spawn a dedicated pr-worker for this PR alone now, and stop the old owner from touching its branch.${last}`);
         warnedAt = now;
       }
-      next[`red:${p.key}`] = `${p.head} ${start} ${warnedAt}`;
+      next[`red:${p.key}`] = `${p.head} ${start} ${warnedAt} ${warnings}`;
     }
     if ((p.reviewRounds ?? 0) >= ROUNDS_LIMIT) {
       next[`rounds:${p.key}`] = String(p.reviewRounds);
@@ -279,9 +303,11 @@ export function notify(dir, view) {
     if (p.state === 'red') {
       const line = `${p.label} ${p.url} is red: ${p.actions.join('; ')}`;
       if (p.owner && p.ownerLive) { send(p.owner, line); } else { send('lead', `ORPHAN ${line} (owner ${p.owner ?? 'none'} is not running)`); }
-    } else if ((p.state === 'yellow' || p.state === 'green') && prev[p.key] !== undefined) {
+    } else if ((p.state === 'yellow' || p.state === 'green') && prev[p.key] !== undefined && prev[`ready:${p.key}`] !== p.head) {
+      // Once per head: a review or check re-running flips a ready PR to waiting and back without anything new to review.
       send('lead', `READY ${p.label} ${p.url} is ${p.state}`);
     }
+    if (p.state === 'yellow' || p.state === 'green' || prev[`ready:${p.key}`] === p.head) { next[`ready:${p.key}`] = p.head; }
   }
   const redByOwner = {};
   for (const p of view.inProgress) {
@@ -296,15 +322,15 @@ export function notify(dir, view) {
   }
   const { state } = view;
   for (const key of Object.keys(prev)) {
-    if (key.startsWith('overloaded:') || key.startsWith('red:') || key.startsWith('rounds:') || next[key] !== undefined) { continue; }
+    if (/^(overloaded|red|rounds|ready):/.test(key) || next[key] !== undefined) { continue; }
     const unit = state.units.find((u) => u.pr && prKey(state, unitRepo(state, u), u.pr) === key);
-    if (unit?.status === 'paused') { continue; }
+    if (HOLD.includes(unit?.status)) { continue; }
     const line = `CLOSED ${labelOfKey(key)} is merged or closed. Stop all work on it, and never report it as ready.`;
     send('lead', line);
     if (unit?.owner) {
       send(unit.owner, line);
-      const stillOwns = view.state.units.some((u) => u.owner === unit.owner && u !== unit && !['merged', 'dropped', 'paused'].includes(u.status));
-      if (!stillOwns) { send('lead', `SHUTDOWN ${unit.owner} has no open PRs left. Send it a shutdown_request.`); }
+      const stillOwns = view.state.units.some((u) => u.owner === unit.owner && u !== unit && !['merged', 'dropped', ...HOLD].includes(u.status));
+      if (!stillOwns) { send('lead', `SHUTDOWN ${unit.owner} has no open PRs left. Stop it with TaskStop, or send SendMessage with message {"type": "shutdown_request", "reason": "<why>"}.`); }
     }
   }
   writeFileSync(statePath, JSON.stringify(next));
@@ -323,9 +349,22 @@ function recordPage(dir, res) {
   renameSync(`${path}.tmp`, path);
 }
 
+// Embeds each open unit's `screenshots` ([{path, caption}], paths relative to the lead dir) as data URIs.
+function renderScreenshots(dir, state) {
+  const units = state.units.filter((u) => u.screenshots?.length && u.status !== 'merged' && u.status !== 'dropped');
+  if (!units.length) { return ''; }
+  const figs = (u) => u.screenshots.map((s) => {
+    const file = resolve(dir, s.path);
+    if (!existsSync(file)) { return `<p class="warn">Missing screenshot: ${esc(s.path)}</p>`; }
+    const type = /\.jpe?g$/i.test(file) ? 'jpeg' : /\.gif$/i.test(file) ? 'gif' : /\.webp$/i.test(file) ? 'webp' : 'png';
+    return `<figure><img src="data:image/${type};base64,${readFileSync(file).toString('base64')}" alt="${esc(s.caption ?? '')}"><figcaption>${esc(s.caption ?? '')}</figcaption></figure>`;
+  }).join('');
+  return `<h2>Screenshots</h2>${units.map((u) => `<h3>${u.pr ? `<a href="https://github.com/${esc(unitRepo(state, u))}/pull/${u.pr}">${esc(prLabel(state, unitRepo(state, u), u.pr))}</a> ` : ''}${esc(u.title ?? u.id)}</h3><div class="shots">${figs(u)}</div>`).join('')}`;
+}
+
 function build(dir, { publish, note = '' }) {
   const view = collect(dir);
-  const body = render(view, readJson(join(dir, 'questions.json'), []), note);
+  const body = render(view, readJson(join(dir, 'questions.json'), []), note) + renderScreenshots(dir, view.state);
   const hash = createHash('sha256').update(body).digest('hex');
   const outDir = join(dir, 'tracker');
   mkdirSync(outDir, { recursive: true });
@@ -333,12 +372,21 @@ function build(dir, { publish, note = '' }) {
   const prev = readJson(statePath, {});
   const out = join(outDir, 'index.html');
   writeFileSync(out, `<!doctype html><html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>${esc(view.state.title)}</title>${STYLE}</head><body class="auto"><main><p class="lede"><small>Built ${pt(new Date().toISOString())} from live GitHub state.</small></p>${body}</main></body></html>`);
-  if (publish && option('tracker_publisher') === 'superset' && prev.hash !== hash) {
+  // A failed publish leaves the local page current and retries at most every PUBLISH_RETRY_MS, so a missing CLI or an
+  // expired login neither stops the watcher nor fills its log.
+  const PUBLISH_RETRY_MS = 30 * 60 * 1000;
+  if (publish && option('tracker_publisher') === 'superset' && prev.hash !== hash && !(prev.failedAt && Date.now() - prev.failedAt < PUBLISH_RETRY_MS)) {
     const label = `${view.awaiting.length} awaiting, ${view.inProgress.length} in progress`;
     const target = view.state.pageId ? ['--page', view.state.pageId] : ['--visibility', 'org', '--no-watch'];
-    const res = JSON.parse(execFileSync('superset', ['pages', 'publish', out, ...target, '--label', label, '--title', view.state.title ?? basename(dir), '--json'], { encoding: 'utf8' }));
-    if (!view.state.pageId) { recordPage(dir, res); }
-    writeFileSync(statePath, JSON.stringify({ hash }));
+    try {
+      const res = JSON.parse(execFileSync('superset', ['pages', 'publish', out, ...target, '--label', label, '--title', view.state.title ?? basename(dir), '--json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
+      if (!view.state.pageId) { recordPage(dir, res); }
+      writeFileSync(statePath, JSON.stringify({ hash }));
+    } catch (e) {
+      const why = e.code === 'ENOENT' ? 'the superset CLI is not on PATH' : (e.stderr?.toString() || e.message).split('\n')[0];
+      console.error(`${new Date().toISOString()} publish failed (${why}); the page stays at ${out}. Retrying in 30 min.`);
+      writeFileSync(statePath, JSON.stringify({ ...prev, failedAt: Date.now(), error: why }));
+    }
   }
   return { view, out };
 }

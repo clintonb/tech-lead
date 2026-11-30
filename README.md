@@ -33,18 +33,28 @@ claude --agent tech-lead:tech-lead
 
 `/tech-lead:lead off` turns a session back into an ordinary one.
 
+Lead state and your personal files stay under `~/.claude/` whatever `CLAUDE_CONFIG_DIR` a session uses, so a lead resumed under another config dir finds the same directory and settings. Set `TECH_LEAD_HOME` to move them.
+
+The owner steers a lead with a few ledger keywords, typed as ordinary messages:
+
+- `retire D<n>` drops directive D<n>. The session-start message numbers the directives.
+- `allow-prod <unit>` lets that unit's worker run a backfill, data repair, deploy or other write to a shared environment. Workers check the ledger themselves and refuse a relayed consent.
+- `allow-stack <branch>` lets a branch target a base other than the default branch.
+
+Set `"closed": true` in `state.json` when the project is done. That stops the watcher and every gate.
+
 ## Settings
 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `owner_name` | (required) | How agents refer to you. |
 | `review_bot` | blank | GitHub login prefix of a review bot whose review on the head commit gates readiness. The tracker reads `**P0**` to `**P3**` findings and an `APPROVE` first line from its review body. |
-| `review_request` | blank | The PR comment that asks the bot for a review. |
+| `review_request` | blank | The PR comment that asks the bot for a review. With a bot set and no `@` mention in it, the plugin posts `@<bot> <request>`. Only a comment that opens with the request counts as one. |
 | `tracker_publisher` | `none` | `none` keeps the tracker as `tracker/index.html` in the lead directory. `superset` publishes it with the `superset` CLI. |
 | `push_gate` | `lead` | Where a push needs `check-head.sh` to pass first: `all` sessions, `lead` and worker sessions only, or `off`. |
 | `prose_gate` | `lead` | Where PR text needs the judge to pass first: `all`, `lead` or `off`. |
 | `repos_dir` | `~/workspace` | Where your checkouts live, as `<repos_dir>/<repo name>`. The watcher rebases conflicting PRs there. |
-| `memory_dir` | blank | Where leads save lasting corrections as memory files. |
+| `memory_dir` | blank | Where leads save lasting corrections as memory files. Leads may also write Claude Code's own `projects/*/memory` directories. |
 | `lab_cli` | blank | A remote lab CLI, such as `coder`. Agents may use it for lab runs only. |
 
 ## Personal files
@@ -73,7 +83,7 @@ A repo with none of these is skipped by the push gate. Add a `check` script to t
 TEST_REPO=owner/name TEST_MERGED_PR=<n> tests/run.sh
 ```
 
-The tests feed recorded tool calls to the hooks. The orphan and stop tests read live PR state, so they need an open red PR and a merged PR of yours in `TEST_REPO`. The run uses a temporary `CLAUDE_CONFIG_DIR`, so it never touches your real leads or settings.
+The tests feed recorded tool calls to the hooks. The orphan and stop tests read live PR state, so they need an open red PR and a merged PR of yours in `TEST_REPO`. The run uses a temporary `TECH_LEAD_HOME` and `CLAUDE_CONFIG_DIR`, so it never touches your real leads or settings.
 
 ## License
 

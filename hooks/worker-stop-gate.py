@@ -4,6 +4,7 @@
 Waiting (static checks or review still running), yellow and green are allowed, and the lead's orphan sweep resumes
 the worker if a late check turns the PR red. Fails open on GitHub errors so a flaky API never traps a worker.
 """
+import hashlib
 import json
 import pathlib
 import sys
@@ -14,6 +15,9 @@ import lead_lib  # noqa: E402
 
 EVENT = {}
 LOG = lead_lib.LEADS / "stop-gate.log"
+# The same blockers refused this many times in a row means the worker can't clear them itself (a commit signer that
+# won't unlock, a deny rule). Blocking again only burns tokens, so the stop goes through and the lead hears about it.
+MAX_SAME_BLOCKS = 3
 
 
 def block(reason):
@@ -47,11 +51,13 @@ def main():
         return
     d = pathlib.Path(dir_)
     state = lead_lib.load_state(d)
+    if lead_lib.closed(state):
+        return
     name = payload.get("teammate_name")
     owned = [u for u in (state or {}).get("units", []) if u.get("id") == unit_id or (name and u.get("owner") == name)]
     blockers = []
     for unit in owned:
-        if unit.get("kind") == "lab" or unit.get("status") in ("dropped", "merged", "paused"):
+        if unit.get("kind") == "lab" or unit.get("status") in (*lead_lib.HOLD, *lead_lib.DONE):
             continue
         ref = unit.get("pr") or unit.get("branch")
         if not ref:
@@ -66,13 +72,34 @@ def main():
             blockers.append(f"No open PR for {ref}. Push through ready-push.sh and open the draft PR against the default branch.")
         elif pr["state"] == "red":
             blockers.append(f"PR #{pr['number']} is red:\n  - " + "\n  - ".join(pr["actions"]))
+    if blockers and stuck(d, unit_id, path, blockers):
+        return
     if blockers:
-        request = f"comment `{lead_lib.option('review_request')}`, " if lead_lib.option("review_request") else ""
+        request = f"comment `{lead_lib.review_request()}`, " if lead_lib.review_request() else ""
         block(
             "You own PRs that are not ready, so you cannot stop yet. Work them in this order: push a rebase that resolves a "
             "conflict first, then CI failures, then review threads. Push through ready-push.sh, " + request +
-            "and reply to and resolve every thread by ID.\n- " + "\n- ".join(blockers)
+            "and reply to and resolve every thread by ID. If a commit won't sign, commit unsigned (`git -c commit.gpgsign=false commit`). "
+            "If something only the lead or owner can clear blocks you, tell the lead what it is.\n- " + "\n- ".join(blockers)
         )
+
+
+def stuck(d, unit_id, path, blockers):
+    """True once the same blockers were refused MAX_SAME_BLOCKS times in a row. Tells the lead once."""
+    sig = hashlib.sha256("\n".join(blockers).encode()).hexdigest()[:16]
+    mark = lead_lib.STATE / "stop-gate" / hashlib.sha256(f"{d}:{unit_id}:{path}".encode()).hexdigest()[:16]
+    mark.parent.mkdir(parents=True, exist_ok=True)
+    prev_sig, count = (mark.read_text().split() + ["", "0"])[:2] if mark.exists() else ("", "0")
+    count = int(count) + 1 if prev_sig == sig else 1
+    mark.write_text(f"{sig} {count}")
+    if count < MAX_SAME_BLOCKS:
+        return False
+    if count == MAX_SAME_BLOCKS:
+        (d / "inbox").mkdir(exist_ok=True)
+        with open(d / "inbox" / "lead.log", "a") as f:
+            f.write(f"{lead_lib.now_local()} STUCK {unit_id}: its owner stopped {MAX_SAME_BLOCKS} times on the same blockers and can't clear them alone: "
+                    + "; ".join(b.replace("\n", " ") for b in blockers) + ". Find what blocks it (a signer, a permission, a decision) and clear it, or reassign.\n")
+    return True
 
 if __name__ == "__main__":
     main()

@@ -11,7 +11,7 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import lead_lib  # noqa: E402
 
-READ_ONLY_AGENTS = {"Explore", "prose-judge", "claude-code-guide"}
+READ_ONLY_AGENTS = {"Explore", "Plan", "prose-judge", "claude-code-guide"}
 MAX_BRIEF_LINES = 40
 STACK_HINT = re.compile(r"(--base\s+(?!(?:master|main)\b)\S+|from\s+`?origin/(?!(?:master|main)\b)[\w./-]+)")
 
@@ -27,7 +27,7 @@ def main():
     if kind in READ_ONLY_AGENTS:
         return
     if kind != lead_lib.WORKER_AGENT:
-        return lead_lib.deny(f"A lead hands work only to `{lead_lib.PLUGIN}:{lead_lib.WORKER_AGENT}` agents, which carry the stop gate. Use subagent_type `{lead_lib.PLUGIN}:{lead_lib.WORKER_AGENT}` (or Explore for read-only questions).")
+        return lead_lib.deny(f"A lead hands work only to `{lead_lib.PLUGIN}:{lead_lib.WORKER_AGENT}` agents, which carry the stop gate. Use subagent_type `{lead_lib.PLUGIN}:{lead_lib.WORKER_AGENT}` (or Explore, which has no write tools, for a read-only question or review).")
 
     brief = args.get("prompt", "")
     unit_id, dir_ = lead_lib.brief_unit(brief)

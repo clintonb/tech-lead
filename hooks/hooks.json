@@ -16,6 +16,9 @@
     "Stop": [
       { "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/lead-inbox-gate.py\"" }] }
     ],
+    "SubagentStart": [
+      { "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/worker-start.py\"" }] }
+    ],
     "SubagentStop": [
       { "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/worker-stop-gate.py\"" }] }
     ],

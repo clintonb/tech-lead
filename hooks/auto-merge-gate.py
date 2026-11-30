@@ -43,7 +43,7 @@ def main():
     key = STATE / branch.replace("/", "__")
     if key.exists() and key.read_text().startswith("quiet ") and time.time() - key.stat().st_mtime < QUIET_TTL:
         return
-    out = run("gh", "pr", "view", branch, "--repo", repo, "--json", "number,state,autoMergeRequest")
+    out = run("gh", "pr", "view", branch, "--repo", repo, "--json", "id,number,state,autoMergeRequest")
     try:
         pr = json.loads(out)
     except ValueError:
@@ -56,14 +56,17 @@ def main():
     if key.exists() and key.read_text() == seen:
         return
     key.write_text(seen)
-    n = pr["number"]
-    method = (auto.get("mergeMethod") or "SQUASH").lower()
+    n, node = pr["number"], pr.get("id", "<PR node id>")
+    method = (auto.get("mergeMethod") or "SQUASH").upper()
+    # `gh pr merge` also merges, so permission rules often deny it outright. These mutations only toggle auto-merge.
+    off = f"gh api graphql -f query='mutation {{ disablePullRequestAutoMerge(input: {{pullRequestId: \"{node}\"}}) {{ clientMutationId }} }}'"
+    on = f"gh api graphql -f query='mutation {{ enablePullRequestAutoMerge(input: {{pullRequestId: \"{node}\", mergeMethod: {method}}}) {{ clientMutationId }} }}'"
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse", "permissionDecision": "deny",
         "permissionDecisionReason": (
             f"PR #{n} is set to auto-merge, so it merges as soon as it is green and approved, with or without the change you are starting. "
-            f"If you might not push this change before that, pause it now: `gh pr merge {n} --disable-auto`, and tell the lead. "
-            f"Right after your push, turn it back on: `gh pr merge {n} --auto --{method}`. "
+            f"If you might not push this change before that, pause it now with `{off}`, and tell the lead. "
+            f"Right after your push, turn it back on with `{on}`. "
             "If the change will be pushed within a few minutes, carry on. This warning shows once per auto-merge setting. Retry the edit."
         ),
     }}))
