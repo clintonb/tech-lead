@@ -103,6 +103,8 @@ A gate that refuses one action refuses only that action. Read its message, take 
 
 ## Answering the owner
 
+- **Track every question you ask the owner.** Record it with `ask.py <lead-dir> "<question>"` before you ask, which checks it against their rulings first. The tracker shows it under Waiting on you. When they answer, run `ask.py <lead-dir> --answered <aN> "<answer>"`, or `--drop <aN>` if it stopped mattering. The Stop hook refuses a reply whose questions aren't recorded.
+
 - **Report "ready" only from the tracker.** Run `build.mjs <lead-dir> --json` right before you say a PR is ready, and list only PRs it shows under `awaiting`. A worker's report is not current state.
 - **Inbox lines:**
   - `CLOSED`: set the unit's status to `merged` or `dropped`.

@@ -155,7 +155,15 @@ ${waitRows.length ? `<div class="wide"><table><tr><th>Asked</th><th>Question</th
 ${ansRows.length ? `<details open><summary>Answered in the last ${ANSWERED_DAYS} days (${ansRows.length})</summary><div class="wide"><table><tr><th>Asked</th><th>Question</th><th>Answer</th></tr>${ansRows.join('')}</table></div></details>` : ''}`;
 }
 
-function render(view, questions = [], note = '') {
+function renderAsks(asks) {
+  const open = asks.filter((a) => a.status === 'open');
+  if (!open.length) { return ''; }
+  const rows = open.map((a) => `<tr class="orphan"><td>${pt(a.asked)}</td><td>${esc(a.text)}</td></tr>`);
+  return `<h2>Waiting on you (${open.length})</h2>
+<div class="wide"><table><tr><th>Asked</th><th>Question from the lead</th></tr>${rows.join('')}</table></div>`;
+}
+
+function render(view, questions = [], note = '', asks = []) {
   const { state, awaiting, autoMerging, inProgress, notStarted, stacks, merged } = view;
   const STATE_LABEL = { red: 'blocked', waiting: 'checks running', yellow: 'tests running', green: 'green', merged: 'merged', open: 'open', closed: 'closed' };
   const stackItems = stacks.map((st) => `<li><a href="${esc(st.url)}">Stack #${st.number}</a> onto ${esc(st.base)}, merge bottom first: ${st.prs.map((sp) => `<a href="https://github.com/${esc(st.repo)}/pull/${sp.number}">${esc(sp.label)}</a> ${esc(sp.title)} <small>(${esc(STATE_LABEL[sp.trackerState] ?? sp.trackerState)})</small>`).join(' &rarr; ')}</li>`);
@@ -172,6 +180,7 @@ function render(view, questions = [], note = '') {
   return `
 <h1>${esc(state.title)}</h1>
 ${note ? `<p class="warn"><strong>${esc(note)}</strong></p>` : ''}
+${renderAsks(asks)}
 ${renderQuestions(questions)}
 <h2>Awaiting ${esc(ownerName())} (${awaiting.length})</h2>
 ${awaitRows.length ? `<div class="wide"><table><tr><th>PR</th><th>CI</th><th>Size</th><th>Lab</th><th>Last push</th></tr>${awaitRows.join('')}</table></div>` : '<p class="lede">Nothing is ready for review.</p>'}
@@ -381,7 +390,7 @@ function renderScreenshots(dir, state) {
 
 function build(dir, { publish, note = '' }) {
   const view = collect(dir);
-  const body = render(view, readJson(join(dir, 'questions.json'), []), note) + renderScreenshots(dir, view.state);
+  const body = render(view, readJson(join(dir, 'questions.json'), []), note, readJson(join(dir, 'asks.json'), [])) + renderScreenshots(dir, view.state);
   const hash = createHash('sha256').update(body).digest('hex');
   const outDir = join(dir, 'tracker');
   mkdirSync(outDir, { recursive: true });
@@ -415,7 +424,7 @@ if (import.meta.url !== `file://${process.argv[1]}`) {
 } else if (args.includes('--json')) {
   const v = collect(dir);
   const brief = (p) => ({ repo: p.repo, number: p.number, label: p.label, url: p.url, state: p.state, draft: p.draft, paused: p.paused, autoMerge: Boolean(p.autoMerge), owner: p.owner, ownerLive: p.ownerLive, actions: p.actions, waits: p.waits, stack: p.stack ?? null, base: p.base, buildsOn: p.parentLabel ?? null, builtOnBy: p.childLabels ?? [] });
-  console.log(JSON.stringify({ awaiting: v.awaiting.map(brief), autoMerging: v.autoMerging.map(brief), inProgress: v.inProgress.map(brief), orphans: v.orphans.map(brief), stacks: v.stacks, notStarted: v.notStarted.map((u) => u.id), questions: readJson(join(dir, 'questions.json'), []).filter((q) => q.status === 'open' || q.status === 'pending') }, null, 2));
+  console.log(JSON.stringify({ awaiting: v.awaiting.map(brief), autoMerging: v.autoMerging.map(brief), inProgress: v.inProgress.map(brief), orphans: v.orphans.map(brief), stacks: v.stacks, notStarted: v.notStarted.map((u) => u.id), questions: readJson(join(dir, 'questions.json'), []).filter((q) => q.status === 'open' || q.status === 'pending'), asks: readJson(join(dir, 'asks.json'), []).filter((a) => a.status === 'open') }, null, 2));
 } else if (args.includes('--watch')) {
   watch(dir);
 } else {

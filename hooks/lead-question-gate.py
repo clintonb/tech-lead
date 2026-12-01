@@ -35,6 +35,8 @@ def main():
             f"Check each question against {who}'s rulings first:\n{listing}\n\nRun `{CHECK} {d} \"<question>\"` on the exact text. "
             f"COVERED quotes the ruling that answers it: apply it, say in one line which ruling settled it, and carry on. "
             f"Ask only the questions it calls NEW, with that same text.")
+    for q in questions:
+        lead_lib.record_ask(d, q)
 
 
 if __name__ == "__main__":

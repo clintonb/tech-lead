@@ -425,6 +425,53 @@ def record_questions(d, prompt):
     return [q]
 
 
+def load_asks(d):
+    p = pathlib.Path(d) / "asks.json"
+    return json.loads(p.read_text()) if p.exists() else []
+
+
+def save_asks(d, asks):
+    p = pathlib.Path(d) / "asks.json"
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(asks, indent=1))
+    tmp.replace(p)
+
+
+def record_ask(d, text):
+    """Adds a question the lead asked its owner to asks.json, unless an open one has the same text. Returns the entry."""
+    asks = load_asks(d)
+    same = next((a for a in asks if a["status"] == "open" and _plain(a["text"]) == _plain(text)), None)
+    if same:
+        return same
+    a = {"id": f"a{len(asks) + 1}", "asked": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+         "text": " ".join(text.split()), "status": "open"}
+    asks.append(a)
+    save_asks(d, asks)
+    return a
+
+
+def _plain(text):
+    return " ".join(re.sub(r"[*_`#>]", "", text).lower().split())
+
+
+def question_sentences(text):
+    """Sentences of a reply that end in a question mark, outside code blocks and block quotes."""
+    text = re.sub(r"```.*?```", "", text, flags=re.S)
+    lines = [ln for ln in text.splitlines() if not ln.lstrip().startswith(">")]
+    found = []
+    for s in QUESTION_SPLIT.split("\n".join(lines)):
+        s = re.sub(r"^[\s*_\-\d.)]+", "", s).strip()
+        if re.sub(r"[*_`]+$", "", s).endswith("?"):
+            found.append(s)
+    return found
+
+
+def unrecorded_questions(d, text):
+    """Question sentences in text that no recorded ask contains."""
+    recorded = [r for r in (_plain(a["text"]) for a in load_asks(d)) if r]
+    return [s for s in question_sentences(text) if not any(_plain(s) in r or r in _plain(s) for r in recorded)]
+
+
 def default_branch(cwd):
     """The repo's default branch at cwd."""
     try:

@@ -10,6 +10,7 @@ import lead_lib  # noqa: E402
 
 WAIT = lead_lib.TRACKER / "inbox-wait.sh"
 ANSWER = lead_lib.TRACKER / "answer.py"
+ASK = lead_lib.BIN / "ask.py"
 
 
 def alive(pidfile):
@@ -53,6 +54,14 @@ def main():
             f"so the work would sit all night. Decide it now with the simplest rule consistent with their rulings, record it in {d}/directives-notes.md under "
             f"'Decided while {lead_lib.owner()} was away', send it to the worker, and rewrite the reply as a report of what you decided. "
             "Never hold a PR or a review thread open waiting for them.")}))
+    untracked = [] if away else lead_lib.unrecorded_questions(d, lead_lib.last_assistant_text(payload))
+    if untracked:
+        listing = "\n".join(f"- {q}" for q in untracked)
+        return print(json.dumps({"decision": "block", "reason": (
+            f"Your reply asks {lead_lib.owner()} questions the tracker doesn't show:\n{listing}\n\nRecord each one with `{ASK} {d} \"<question>\"`, "
+            "which checks it against their rulings first. Apply the ruling it quotes instead of asking. "
+            f"When {lead_lib.owner()} answers, run `{ASK} {d} --answered <aN> \"<answer>\"`. "
+            f"If a sentence isn't a question for {lead_lib.owner()}, rewrite it as a statement.")}))
     unanswered = [q for q in lead_lib.load_questions(d) if q["status"] == "open"]
     if unanswered:
         listing = "\n".join(f"- {q['id']}: {q['text']}" for q in unanswered)

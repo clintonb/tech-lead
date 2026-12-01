@@ -44,6 +44,10 @@ def main():
             lead_lib.append_directive(d, prompt)
             if lead_lib.RETIRE.search(prompt):
                 print("The owner retired directives. The next session-start injection shows them as retired. Stop acting on them now.")
+            waiting = [a for a in lead_lib.load_asks(d) if a["status"] == "open"]
+            if waiting:
+                print(f"Your open questions for {lead_lib.owner()}:\n" + "\n".join(f"- {a['id']}: {a['text']}" for a in waiting)
+                      + f"\nIf this message answers one, record it with `{lead_lib.BIN / 'ask.py'} {d} --answered <aN> \"<answer>\"`, or `--drop <aN>` if it no longer matters.")
             for q in lead_lib.record_questions(d, prompt):
                 print(f"{lead_lib.owner()} asked a question, recorded as {q['id']} in the tracker. Answer it in your reply, then record the answer in one or two sentences: "
                       f"`{ANSWER} {d} {q['id']} \"<answer>\"`. If finding out takes work, record who is finding out with `--pending \"<who and what>\"`, "

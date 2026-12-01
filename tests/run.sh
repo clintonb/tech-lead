@@ -253,6 +253,16 @@ printf '\n### 2026-12-01 07:18 PST\nmorning\n' >> "$LD/directives.md"
 check "lead asks an unchecked question" deny lead-question-gate.py "$(pre tech-lead AskUserQuestion "$ASK")"
 python3 -c 'import sys, pathlib; sys.path.insert(0, sys.argv[1]); from importlib.machinery import SourceFileLoader as L; c = L("rc", sys.argv[2]).load_module(); c.MARKS.mkdir(parents=True, exist_ok=True); (c.MARKS / c.digest(sys.argv[3])).touch()' "$H" "$ROOT/bin/ruling-check.py" "Should loyalty receipts record without a shopper?"
 check "lead asks a question ruling-check called NEW" allow lead-question-gate.py "$(pre tech-lead AskUserQuestion "$ASK")"
+expect "an asked AskUserQuestion is tracked" "$(python3 -c 'import json,sys; print(any("loyalty receipts" in a["text"] for a in json.load(open(sys.argv[1]))))' "$LD/asks.json")" True
+stopsay() { python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"Stop","agent_type":"tech-lead","stop_hook_active":False,"cwd":"/tmp","last_assistant_message":sys.argv[1]}))' "$1" | python3 "$H/lead-inbox-gate.py"; }
+expect "lead's reply asks an untracked question" "$(stopsay $'PR A is green.\n\n**Decision for you:** what did you mean by "the lab"?' | grep -c "doesn't show")" 1
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from importlib.machinery import SourceFileLoader as L; c = L("rc", sys.argv[2]).load_module(); c.MARKS.mkdir(parents=True, exist_ok=True); (c.MARKS / c.digest(sys.argv[3])).touch()' "$H" "$ROOT/bin/ruling-check.py" 'What did you mean by "the lab"?'
+"$ROOT/bin/ask.py" "$LD" 'What did you mean by "the lab"?' >/dev/null
+expect "a recorded question passes the stop gate" "$(stopsay $'PR A is green.\n\n**Decision for you:** what did you mean by "the lab"?' | grep -c "doesn't show")" 0
+expect "quoted and code questions are not the lead's" "$(stopsay $'> Why was it changed?\n\n```\nwhy?\n```\nI fixed it.' | grep -c "doesn't show")" 0
+LAB=$(python3 -c 'import json,sys; print([a["id"] for a in json.load(open(sys.argv[1])) if "lab" in a["text"]][0])' "$LD/asks.json")
+"$ROOT/bin/ask.py" "$LD" --answered "$LAB" "the Coder lab" >/dev/null
+expect "an answered question leaves the open list" "$("$ROOT/bin/ask.py" "$LD" --list | grep -c lab)" 0
 check "non-lead sessions ask freely" allow lead-question-gate.py "$(pre "" AskUserQuestion '{"questions":[{"question":"x?"}]}')"
 
 # A main session that writes a lead's state.json becomes that lead, so its prompts reach the ledger.
