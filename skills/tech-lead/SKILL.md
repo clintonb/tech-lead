@@ -95,6 +95,7 @@ Record every stack before the brief goes out: set `stackOn` to the parent unit's
 **Keep every stack rebased.** Each stacked PR holds only its own commits on top of its parent's current head, so its diff shows only its own work and the tracker can show what builds on what.
 - ready-push refuses a stacked branch that doesn't contain its parent's current head, and prints the `git rebase --onto` command that moves only the unit's own commits.
 - When a parent is force-pushed or squash-merged, the watcher replays each child's own commits onto the new base, parents first, and force-pushes it. A parent that only gained commits leaves its children alone, because their diffs stay clean and every push costs CI.
+- A PR in a GitHub stack (the tracker shows its stack) or with auto-merge on belongs to GitHub. GitHub rebases each stacked PR itself when the PR below it merges, and any push cancels a queued merge. Push to one only to fix a conflict, a failing check or a review finding, never to tidy its base or its diff after a parent merges. Record its `stackOn` as the open PR below it in that stack.
 - A restack that conflicts, or a PR based on a branch with no open PR (a dropped or closed parent), turns red with the command to run. Route it to the owning worker like any other blocker.
 - When you split a PR, close the old one, move each child onto its new parent in the same pass, and clear `stackOn` once its parent merges.
 

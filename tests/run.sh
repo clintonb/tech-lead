@@ -214,7 +214,10 @@ python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; lead_l
 OLD_P=$(g rev-parse me/p)
 g checkout -q me/p; g commit -q --amend -m "p2 amended"; g push -qf origin me/p; g checkout -q me/c
 expect "ready-push refuses a child of a rewritten parent, naming the fork" "$(rp | grep -c "rebase --onto origin/me/p $OLD_P me/c")" 1
-restack() { REBASE_REPO_DIR="$W" M="$ROOT/tracker/rebase.mjs" D="$GL" BASE="$1" CHILD="$(g rev-parse origin/me/c)" PARENT="${2:-}" node -e 'const e = process.env; import(e.M).then((m) => console.log(JSON.stringify(m.restackStale(e.D, { prs: [{ repo: "o/r", number: 2, base: e.BASE, branch: "me/c", head: e.CHILD, conflicting: false }, ...(e.PARENT ? [{ repo: "o/r", number: 1, base: "master", branch: "me/p", head: e.PARENT, conflicting: false }] : [])] }))))'; }
+restack() { REBASE_REPO_DIR="$W" M="$ROOT/tracker/rebase.mjs" D="$GL" BASE="$1" CHILD="$(g rev-parse origin/me/c)" PARENT="${2:-}" node -e 'const e = process.env; import(e.M).then((m) => console.log(JSON.stringify(m.restackStale(e.D, { prs: [{ repo: "o/r", number: 2, base: e.BASE, branch: "me/c", head: e.CHILD, conflicting: false, ...JSON.parse(e.EXTRA || "{}") }, ...(e.PARENT ? [{ repo: "o/r", number: 1, base: "master", branch: "me/p", head: e.PARENT, conflicting: false }] : [])] }))))'; }
+expect "watcher never moves a child onto master while its parent is open" "$(restack master "$(g rev-parse origin/me/p)")" "[]"
+expect "watcher leaves a PR in a GitHub stack alone" "$(EXTRA='{"stack":{"number":9}}' restack me/p "$(g rev-parse origin/me/p)")" "[]"
+expect "watcher leaves a PR with auto-merge on alone" "$(EXTRA='{"autoMerge":{"method":"SQUASH"}}' restack me/p "$(g rev-parse origin/me/p)")" "[]"
 expect "watcher restacks a child of a rewritten parent" "$(restack me/p "$(g rev-parse origin/me/p)" | grep -c '"restacked"')" 1
 g fetch -q origin
 expect "restacked child holds only its own commit" "$(g rev-list --count origin/me/p..origin/me/c) $(g merge-base --is-ancestor origin/me/p origin/me/c && echo on-parent)" "1 on-parent"

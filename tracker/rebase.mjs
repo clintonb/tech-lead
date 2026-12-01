@@ -107,6 +107,8 @@ const isAncestor = (git, a, b) => { try { git('merge-base', '--is-ancestor', a, 
 // A stacked PR whose parent was force-pushed or squash-merged still holds the parent's old commits, so its diff shows
 // them. Replays only the child's own commits (after the newest remembered parent head it contains) onto the base, parents
 // before children. A parent that only gained commits leaves the child's diff clean, so it is left alone to save CI.
+// A PR in a GitHub stack or with auto-merge on is left alone: GitHub rebases stacked children itself when the PR below
+// merges, and a push cancels a queued merge.
 export function restackStale(dir, { dryRun = false, prs }) {
   const state = JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8'));
   const logPath = join(dir, 'rebase-log.json');
@@ -122,7 +124,8 @@ export function restackStale(dir, { dryRun = false, prs }) {
     const unit = unitOf(c);
     const parent = unit?.stackOn ?? null;
     if (!unit || !parent || unit.status === 'merged' || unit.status === 'dropped' || c.conflicting) { continue; }
-    if (c.base !== parent && !['master', 'main'].includes(c.base)) { continue; }
+    if (c.stack || c.autoMerge) { continue; }
+    if (c.base !== parent && (!['master', 'main'].includes(c.base) || prs.some((p) => p.repo === c.repo && p.branch === parent))) { continue; }
     const key = prKey(state, c.repo, c.number);
     if (log[key]?.head === c.head && log[key]?.result === 'restack-conflict') { continue; }
     const repoDir = checkoutFor(state, c.repo);
