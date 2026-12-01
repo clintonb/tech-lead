@@ -429,3 +429,31 @@ def own_transcript(payload):
     if not aid or not main:
         return ""
     return str(pathlib.Path(main).with_suffix("") / "subagents" / f"agent-{aid}.jsonl")
+
+
+def unstarted_problems(d):
+    """Units the lead is sitting on: open with no PR and no owner and not held, or held on a PR or unit that has merged."""
+    state = load_state(d) or {}
+    units = state.get("units", [])
+    out = []
+    for u in units:
+        if u.get("pr") or u.get("status") in ("merged", "dropped"):
+            continue
+        if u.get("status") not in HOLD:
+            if not u.get("owner"):
+                out.append(f"- {u.get('id')}: no owner, no PR and not held")
+            continue
+        on = str(u.get("blockedOn") or "").strip()
+        if not on:
+            out.append(f"- {u.get('id')}: {u.get('status')} without blockedOn")
+            continue
+        m = re.fullmatch(r"#?(\d+)", on)
+        if m:
+            try:
+                if pr_state(u.get("repo") or state.get("repo"), m.group(1)).get("state") == "merged":
+                    out.append(f"- {u.get('id')}: held on #{m.group(1)}, which has merged")
+            except Exception:
+                pass
+        elif any(x.get("id") == on and x.get("status") == "merged" for x in units):
+            out.append(f"- {u.get('id')}: held on unit {on}, which has merged")
+    return out

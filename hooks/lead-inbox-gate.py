@@ -52,6 +52,13 @@ def main():
             f"{lead_lib.owner()}'s questions have no recorded answer:\n{listing}\n\nFor each one, record the answer you gave in one or two sentences with "
             f"`{ANSWER} {d} <id> \"<answer>\"`. If someone is still finding out, use `--pending \"<who and what>\"`, and record the answer when it arrives. "
             f"Use `--drop` for one that wasn't really a question. The tracker shows these to {lead_lib.owner()}.")}))
+    sitting = lead_lib.unstarted_problems(d)
+    if sitting:
+        return print(json.dumps({"decision": "block", "reason": (
+            "These units have no PR and nobody is working them:\n" + "\n".join(sitting) + "\n\n"
+            "Start each one now with a pr-worker. If one truly has to wait, set its status to `blocked` and `blockedOn` to the PR (`#1234`) "
+            f"or unit id it waits for, and tell {lead_lib.owner()} in its own message what is held and why. Use `dropped` only when "
+            f"{lead_lib.owner()} dropped it.")}))
     inbox = d / "inbox"
     if alive(inbox / ".lead.waiter"):
         return

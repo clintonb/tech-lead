@@ -107,6 +107,22 @@ echo '[{"id":"q1","asked":"2026-11-15T00:00:00+00:00","text":"Does the export in
 check "lead idles with an unanswered question" block lead-inbox-gate.py '{"hook_event_name":"Stop","agent_type":"tech-lead","stop_hook_active":false,"cwd":"/tmp"}'
 if grep -q "include refunds" <<<"$(printf '%s' '{"hook_event_name":"Stop","agent_type":"tech-lead","stop_hook_active":false,"cwd":"/tmp"}' | python3 "$H/lead-inbox-gate.py")"; then PASS=$((PASS+1)); echo "ok   stop gate lists the open question"; else FAILN=$((FAILN+1)); echo "FAIL stop gate lists the open question"; fi
 rm "$LD/questions.json"
+if grep -q "fresh: no owner, no PR and not held" <<<"$(printf '%s' '{"hook_event_name":"Stop","agent_type":"tech-lead","stop_hook_active":false,"cwd":"/tmp"}' | python3 "$H/lead-inbox-gate.py")"; then PASS=$((PASS+1)); echo "ok   lead idles on a unit nobody works"; else FAILN=$((FAILN+1)); echo "FAIL lead idles on a unit nobody works"; fi
+HD="$T/held"; mkdir -p "$HD"
+cat > "$HD/state.json" <<J
+{"title":"t","repo":"$REPO","units":[
+ {"id":"base","status":"merged"},
+ {"id":"on-merged-pr","status":"blocked","blockedOn":"#$MERGED"},
+ {"id":"on-merged-unit","status":"blocked","blockedOn":"base"},
+ {"id":"on-open-pr","status":"blocked","blockedOn":"#$RED_PR"},
+ {"id":"no-reason","status":"paused"},
+ {"id":"working","owner":"w-x"}]}
+J
+held=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; print("\n".join(lead_lib.unstarted_problems(sys.argv[2])))' "$H" "$HD")
+expect "held on a merged PR" "$(grep -c "on-merged-pr: held on #$MERGED, which has merged" <<<"$held")" 1
+expect "held on a merged unit" "$(grep -c "on-merged-unit: held on unit base" <<<"$held")" 1
+expect "held without a reason" "$(grep -c "no-reason: paused without blockedOn" <<<"$held")" 1
+expect "held on an open PR, or owned, is fine" "$(grep -c "on-open-pr\|working" <<<"$held")" 0
 check "worker stop is not the lead inbox gate" allow lead-inbox-gate.py '{"hook_event_name":"Stop","agent_type":"pr-worker","stop_hook_active":false,"cwd":"/tmp"}'
 for W in pr-worker tech-lead:pr-worker; do
   check "$W stops with red PR #$RED_PR" block worker-stop-gate.py "$(stop $W "$(mk "UNIT: red

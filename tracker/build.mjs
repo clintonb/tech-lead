@@ -148,7 +148,7 @@ function render(view, questions = [], note = '') {
   const progRows = inProgress
     .map((p) => `<tr class="${p.state === 'red' && !p.ownerLive ? 'orphan' : ''}"><td>${prCell(p)}</td><td>${esc(p.owner ?? 'no owner')}${p.owner && !p.ownerLive ? ' <strong>(not running)</strong>' : ''}</td><td>${p.paused ? '<strong>Paused.</strong> ' : ''}${p.autoMerge ? '<strong>Auto-merge on.</strong> ' : ''}${esc([...p.actions, ...p.waits].join('; '))}</td><td class="num">${size(p)}</td></tr>`);
   const autoRows = autoMerging.map((p) => `<tr><td>${prCell(p)}</td><td>${p.state === 'green' ? 'All checks green' : p.state === 'yellow' ? `Tests running (${p.testsRunning.length})` : esc(p.waits.join('; '))}</td><td>${esc(p.autoMerge.method.toLowerCase())}${p.autoMerge.by ? ` by ${esc(p.autoMerge.by)}` : ''}<br><small>${pt(p.autoMerge.enabledAt)}</small></td><td class="num">${size(p)}</td></tr>`);
-  const todo = notStarted.map((u) => `<li>${esc(u.title ?? u.id)}${u.owner ? ` (${esc(u.owner)})` : ''}${HOLD.includes(u.status) ? ` <small>${esc(u.status)}${u.blockedOn ? ` on ${esc(u.blockedOn)}` : ''}</small>` : ''}</li>`);
+  const todo = notStarted.map((u) => `<li>${esc(u.title ?? u.id)}${u.owner ? ` (${esc(u.owner)})` : HOLD.includes(u.status) ? '' : ' <strong>(no owner, not held)</strong>'}${HOLD.includes(u.status) ? ` <small>${esc(u.status)}${u.blockedOn ? ` on ${esc(u.blockedOn)}` : ''}</small>` : ''}</li>`);
   const cutoff = Date.now() - MERGED_DAYS * 86400e3;
   const mergedItems = merged
     .filter((u) => u.pr && u.status !== 'dropped' && (!u.mergedAt || Date.parse(u.mergedAt) >= cutoff))
@@ -159,12 +159,12 @@ ${note ? `<p class="warn"><strong>${esc(note)}</strong></p>` : ''}
 ${renderQuestions(questions)}
 <h2>Awaiting ${esc(ownerName())} (${awaiting.length})</h2>
 ${awaitRows.length ? `<div class="wide"><table><tr><th>PR</th><th>CI</th><th>Size</th><th>Lab</th><th>Last push</th></tr>${awaitRows.join('')}</table></div>` : '<p class="lede">Nothing is ready for review.</p>'}
+${todo.length ? `<h2>Not started (${todo.length})</h2><ul>${todo.join('')}</ul>` : ''}
 <h2>Auto-merging (${autoMerging.length})</h2>
 ${autoRows.length ? `<div class="wide"><table><tr><th>PR</th><th>CI</th><th>Auto-merge</th><th>Size</th></tr>${autoRows.join('')}</table></div>` : '<p class="lede">None.</p>'}
 <h2>In progress (${inProgress.length})</h2>
 ${progRows.length ? `<div class="wide"><table><tr><th>PR</th><th>Owner</th><th>Blockers</th><th>Size</th></tr>${progRows.join('')}</table></div>` : '<p class="lede">None.</p>'}
 ${stackItems.length ? `<h2>Stacks (${stackItems.length})</h2><ul>${stackItems.join('')}</ul>` : ''}
-${todo.length ? `<h2>Not started (${todo.length})</h2><ul>${todo.join('')}</ul>` : ''}
 ${mergedItems.length ? `<h2>Merged (${mergedItems.length})</h2><ul>${mergedItems.join('')}</ul>` : ''}`;
 }
 
