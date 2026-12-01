@@ -264,8 +264,21 @@ def stack_problem(d, branch, base=None):
     parent = next((u for u in units if u.get("branch") == unit["stackOn"]), None)
     if not parent or not parent.get("base"):
         return (f"`{unit['stackOn']}` isn't a base unit. Units stack only on a unit marked `\"base\": true`, which holds nothing "
-                "but the shared code they need (a table, a shared type), never a loader, endpoint or job")
+                "but the schema and shared code they need, never a loader, endpoint or job")
+    if parent.get("stackOn"):
+        return f"`{unit['stackOn']}` is itself stacked. A base unit branches from the default branch, so no stack is ever two deep"
     return None
+
+
+def schema_outside_base(d, branch, repo, files):
+    """Schema files (checks.json `schemaPaths`) in the diff of a lead unit that isn't a base unit. Schema changes ship
+    first, in base units, so the units that use them can branch from the default branch."""
+    units = (load_state(d) or {}).get("units", [])
+    unit = next((u for u in units if u.get("branch") == branch), None)
+    patterns = repo_config(repo).get("schemaPaths") or []
+    if not unit or unit.get("base") or not patterns:
+        return []
+    return [f for f in files if any(re.search(p, f) for p in patterns)]
 
 
 def repo_config(repo):
