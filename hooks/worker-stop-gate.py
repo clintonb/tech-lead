@@ -69,7 +69,7 @@ def main():
             print(f"worker-stop-gate: could not read PR state for {ref} ({e}); skipping it", file=sys.stderr)
             continue
         if pr["state"] == "none":
-            blockers.append(f"No open PR for {ref}. Push through ready-push.sh and open the draft PR against the default branch.")
+            blockers.append(f"No open PR for {ref}. Push through {lead_lib.BIN}/ready-push.sh and open the draft PR against the default branch.")
         elif pr["state"] == "red":
             blockers.append(f"PR #{pr['number']} is red:\n  - " + "\n  - ".join(pr["actions"]))
     if blockers and stuck(d, unit_id, path, blockers):
@@ -78,7 +78,7 @@ def main():
         request = f"comment `{lead_lib.review_request()}`, " if lead_lib.review_request() else ""
         block(
             "You own PRs that are not ready, so you cannot stop yet. Work them in this order: push a rebase that resolves a "
-            "conflict first, then CI failures, then review threads. Push through ready-push.sh, " + request +
+            f"conflict first, then CI failures, then review threads. Push through {lead_lib.BIN}/ready-push.sh, " + request +
             "and reply to and resolve every thread by ID. If a commit won't sign, commit unsigned (`git -c commit.gpgsign=false commit`). "
             "If something only the lead or owner can clear blocks you, tell the lead what it is.\n- " + "\n- ".join(blockers)
         )

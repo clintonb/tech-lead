@@ -18,7 +18,7 @@ check = SourceFileLoader("prose_check", str(lead_lib.BIN / "prose-check.py")).lo
 
 PR_WRITE = re.compile(r"(?:^|[;&|(]|\n)\s*gh\s+pr\s+(create|edit)\b")
 MCP_WRITE = re.compile(r"^mcp__.*github__(create_pull_request|update_pull_request)$")
-HOW = "Run `prose-check.py --title \"<title>\" --body-file <file>` on the exact text, fix what it reports, then retry with that same text."
+HOW = f"Run `{lead_lib.BIN}/prose-check.py --title \"<title>\" --body-file <file>` on the exact text, fix what it reports, then retry with that same text."
 
 
 def deny(reason):

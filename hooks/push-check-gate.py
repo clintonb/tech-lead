@@ -57,7 +57,7 @@ def main():
     if sha and not (MARKS / sha).exists():
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse", "permissionDecision": "deny",
-            "permissionDecisionReason": f"{sha[:8]} has not passed the static checks. Run `check-head.sh {repo}`, fix what it reports, then push.",
+            "permissionDecisionReason": f"{sha[:8]} has not passed the static checks. Run `{lead_lib.BIN}/check-head.sh {repo}`, fix what it reports, then push.",
         }}))
 
 
