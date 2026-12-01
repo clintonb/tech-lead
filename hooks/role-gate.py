@@ -79,7 +79,7 @@ def main():
         if OUTSIDE_WORKER.search(cmd):
             return lead_lib.deny(f"Every unit goes to a `{lead_lib.PLUGIN}:{lead_lib.WORKER_AGENT}` agent (the Agent tool), in any repo. A session started or driven another way runs without the stop gate, prose gate, ready-push and rounds gate, and the tracker can't see whether it is running.")
         if DB_WRITE.search(cmd):
-            return lead_lib.deny(f"The lead doesn't change data. A data change goes to a pr-worker, and a production one needs `allow-prod <unit>` from {lead_lib.owner()} in the directives.")
+            return lead_lib.deny(f"The lead doesn't change data. A data change goes to a pr-worker, and a production one needs {lead_lib.owner()}'s own order naming the unit or its PR, or `allow-prod <unit>`, in the directives.")
         for target in REDIRECT.findall(cmd):
             if re.search(r"[/.~]", target) and target != "/dev/null" and not target.startswith("$") and not lead_may_write(target, payload.get("cwd")):
                 return lead_lib.deny(f"The lead writes only its own state under {lead_lib.LEADS}, plans, memories or the scratchpad, from Bash too (`{target}`). Code changes go to a pr-worker.")

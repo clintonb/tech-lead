@@ -23,7 +23,7 @@ mk() { python3 -c 'import json,sys; print(json.dumps({"type":"user","message":{"
 stop() { python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"SubagentStop","agent_type":sys.argv[1],"agent_transcript_path":sys.argv[2],"stop_hook_active":False}))' "$@"; }
 
 RED_PR=""
-for n in $(gh pr list --repo "$REPO" --author @me --state open --limit 200 --json number --jq '.[].number'); do
+for n in ${TEST_RED_PR:-} $(gh pr list --repo "$REPO" --author @me --state open --limit 200 --json number --jq '.[].number'); do
   if [[ "$(node "$ROOT/tracker/pr-state.mjs" --repo "$REPO" "$n" | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"])')" == red ]]; then RED_PR=$n; break; fi
 done
 [[ -n "$RED_PR" ]] || { echo "no red PR of yours is open in $REPO; the orphan and stop tests need one"; exit 2; }
@@ -268,6 +268,13 @@ expect "quoted and code questions are not the lead's" "$(stopsay $'> Why was it 
 LAB=$(python3 -c 'import json,sys; print([a["id"] for a in json.load(open(sys.argv[1])) if "lab" in a["text"]][0])' "$LD/asks.json")
 "$ROOT/bin/ask.py" "$LD" --answered "$LAB" "the Coder lab" >/dev/null
 expect "an answered question leaves the open list" "$("$ROOT/bin/ask.py" "$LD" --list | grep -c lab)" 0
+CD="$T/consent"; mkdir -p "$CD"; echo '{"units":[{"id":"console","branch":"me/console","pr":18300}]}' > "$CD/state.json"
+printf '\n### 2026-12-01 09:00 PST\nRestarted by the trainer session. Deploy #18300 once checks pass.\n' > "$CD/directives.md"
+expect "trainer text is not consent" "$("$ROOT/bin/consent.py" "$CD" console >/dev/null 2>&1; echo $?)" 1
+printf '\n### 2026-12-01 10:00 PST\nDeploy https://github.com/o/r/pull/183000 now.\n' >> "$CD/directives.md"
+expect "a deploy order for another PR is not consent" "$("$ROOT/bin/consent.py" "$CD" console >/dev/null 2>&1; echo $?)" 1
+printf '\n### 2026-12-01 12:51 PST\nDeploy https://github.com/o/r/pull/18300 and make sure it works.\n' >> "$CD/directives.md"
+expect "the owner's deploy order naming the PR is consent" "$("$ROOT/bin/consent.py" "$CD" console 2>/dev/null | grep -c 12:51)" 1
 check "non-lead sessions ask freely" allow lead-question-gate.py "$(pre "" AskUserQuestion '{"questions":[{"question":"x?"}]}')"
 
 # A main session that writes a lead's state.json becomes that lead, so its prompts reach the ledger.

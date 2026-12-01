@@ -188,6 +188,34 @@ def directives(d):
     return p.read_text() if p.exists() else ""
 
 
+PROD_VERB = re.compile(r"\b(deploy|deployed|apply|backfill|repair|roll ?out|ship it to prod)\w*", re.I)
+TRAINER_TEXT = re.compile(r"\b(from|by) the trainer session\b", re.I)
+
+
+def directive_entries(d):
+    """The ledger's entries as (heading, text) pairs, oldest first."""
+    parts = re.split(r"(?m)^(### .+)$", directives(d))
+    return [(parts[i].strip(), parts[i + 1].strip()) for i in range(1, len(parts) - 1, 2)]
+
+
+def prod_consent(d, unit_id):
+    """The owner's directives that consent to a shared-environment write for a unit: an `allow-prod <unit>` line, or a
+    deploy, apply, backfill or repair order that names the unit, its branch, or its PR by number or URL. Text the trainer
+    typed into a lead's terminal reaches the ledger too, so it is skipped."""
+    unit = next((u for u in (load_state(d) or {}).get("units", []) if u.get("id") == unit_id), {})
+    names = [re.escape(unit_id)] + ([re.escape(unit["branch"])] if unit.get("branch") else [])
+    if unit.get("pr"):
+        names.append(rf"(?:pull/|#)?{unit['pr']}")
+    named = re.compile(rf"(?<![\w-])(?:{'|'.join(names)})(?![\w-])")
+    found = []
+    for heading, text in directive_entries(d):
+        if TRAINER_TEXT.search(text):
+            continue
+        if re.search(rf"(?im)^\s*allow-prod\s+{re.escape(unit_id)}\s*$", text) or (PROD_VERB.search(text) and named.search(text)):
+            found.append((heading, text))
+    return found
+
+
 def append_directive(d, text, source=""):
     with open(pathlib.Path(d) / "directives.md", "a") as f:
         f.write(f"\n### {now_local()}{source}\n{text}\n")

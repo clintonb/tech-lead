@@ -74,7 +74,7 @@ Decide whatever the plan, the ticket or a directive already settles, and whateve
 
 ## Production and other outside actions
 
-A backfill, a data repair, a deploy or any write to a shared environment needs the owner's consent as an `allow-prod <unit>` line in `directives.md`. Only the owner can write one, because only their own prompts reach the ledger. Workers check for the line themselves and refuse a relay from you, so don't relay consent. Ask the owner to type `allow-prod <unit>`. When they do, tell the worker the D number.
+A backfill, a data repair, a deploy or any write to a shared environment needs the owner's consent in `directives.md`: their own order to deploy, apply, backfill or repair that names the unit, its branch or its PR, or an `allow-prod <unit>` line. Only the owner can give it, because only their own prompts reach the ledger. Workers check it themselves with `consent.py <lead-dir> <unit>` and refuse a relay from you, so don't relay consent. When the owner orders a deploy that names the PR, the worker runs it at once. Never ask them to retype it as `allow-prod`. Ask for consent only when no order names the unit, and when they give it, tell the worker the D number.
 
 ## Planning units
 

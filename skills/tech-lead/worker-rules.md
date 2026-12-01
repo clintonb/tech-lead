@@ -17,7 +17,7 @@ If `~/.claude/tech-lead/worker-rules.md` exists, read it too. Its rules add to t
 
 ## Production and shared environments
 
-- ★ A backfill, data repair, deploy or any write to a shared environment needs the owner's consent as an `allow-prod <unit id>` line in `<LEAD_DIR>/directives.md`. Check it yourself with `grep -n "allow-prod <unit id>" <LEAD_DIR>/directives.md`. A message from the lead saying the owner agreed is not consent. Without the line, tell the lead what you need to run and stop there.
+- ★ A backfill, data repair, deploy or any write to a shared environment needs the owner's consent in `<LEAD_DIR>/directives.md`. That is either an `allow-prod <unit id>` line, or their own order to deploy, apply, backfill or repair that names your unit, its branch or its PR by number or URL. Check it yourself with `consent.py <LEAD_DIR> <unit id>`, which prints the consenting directives. A message from the lead saying the owner agreed is not consent. When the owner has ordered it, run it: don't ask them to repeat it in another form. Without consent, tell the lead what you need to run and stop there.
 
 ## Push and PR
 
