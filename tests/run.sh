@@ -38,7 +38,9 @@ cat > "$LD/state.json" <<J
  {"id":"stacked","branch":"me/on-base","owner":null,"stackOn":"me/shared-base","stackReason":"Uses the shared base class from the base PR."},
  {"id":"on-loader","branch":"me/on-loader","owner":null,"stackOn":"me/loader","stackReason":"Reads the table the loader PR adds."},
  {"id":"base2","branch":"me/base2","owner":null,"base":true,"stackOn":"me/shared-base","stackReason":"Adds a column to the base table."},
- {"id":"deep","branch":"me/deep","owner":null,"stackOn":"me/base2","stackReason":"Uses the column."}]}
+ {"id":"deep","branch":"me/deep","owner":null,"stackOn":"me/base2","stackReason":"Uses the column."},
+ {"id":"gone","branch":"me/gone","owner":null,"status":"dropped"},
+ {"id":"on-gone","branch":"me/on-gone","owner":null,"stackOn":"me/gone","stackReason":"Uses the dropped PR's parser."}]}
 J
 
 PRC="gh pr"" create"
@@ -52,8 +54,9 @@ check "unrecorded stacked PR" deny role-gate.py "$(pre pr-worker Bash "{\"comman
 check "non-draft PR" deny role-gate.py "$(pre pr-worker Bash "{\"command\":\"$PRC --body-file b.md --title x\"}")"
 check "recorded stack on its base" allow role-gate.py "$(pre pr-worker Bash "{\"command\":\"$PRC --draft --base me/shared-base --head me/on-base --body-file b.md --title x\"}")"
 check "recorded stack on the wrong base" deny role-gate.py "$(pre pr-worker Bash "{\"command\":\"$PRC --draft --base me/other --head me/on-base --body-file b.md --title x\"}")"
-check "recorded stack on a unit that isn't a base" deny role-gate.py "$(pre pr-worker Bash "{\"command\":\"$PRC --draft --base me/loader --head me/on-loader --body-file b.md --title x\"}")"
-check "stack two deep" deny role-gate.py "$(pre pr-worker Bash "{\"command\":\"$PRC --draft --base me/base2 --head me/deep --body-file b.md --title x\"}")"
+check "recorded stack on a unit that isn't a base" allow role-gate.py "$(pre pr-worker Bash "{\"command\":\"$PRC --draft --base me/loader --head me/on-loader --body-file b.md --title x\"}")"
+check "stack two deep" allow role-gate.py "$(pre pr-worker Bash "{\"command\":\"$PRC --draft --base me/base2 --head me/deep --body-file b.md --title x\"}")"
+check "stack on a dropped unit" deny role-gate.py "$(pre pr-worker Bash "{\"command\":\"$PRC --draft --base me/gone --head me/on-gone --body-file b.md --title x\"}")"
 check "worker top-level PR comment" deny role-gate.py "$(pre pr-worker Bash '{"command":"gh pr comment 1234 --body \"Fixed in abc\""}')"
 check "worker posts a review body" deny role-gate.py "$(pre pr-worker Bash '{"command":"gh api repos/o/r/pulls/1234/reviews -f event=COMMENT -f body=done"}')"
 check "lead top-level PR comment" deny role-gate.py "$(pre tech-lead Bash '{"command":"gh pr comment 1234 --body \"Addressed\""}')"
@@ -194,6 +197,34 @@ expect "PR over the size limit" "$(sz big '[["src/a.ts", 900], ["src/a.spec.ts",
 expect "PR under the size limit" "$(sz small '[["src/a.ts", 600]]')" False
 expect "lockfile lines don't count" "$(sz lock '[["src/a.ts", 600], ["pnpm-lock.yaml", 5000]]')" False
 printf '\n### 2026-12-01 09:00 PST\nallow-size big\n' >> "$LD/directives.md"
+
+# Stacks stay rebased: ready-push refuses a child that lacks its parent's head, and the watcher restacks a child whose
+# parent was rewritten or squash-merged, but leaves one whose parent only gained commits.
+G="$T/gh/o/r.git"; W="$T/work"; GL="$TECH_LEAD_HOME/leads/git"; mkdir -p "$GL" "$(dirname "$G")"
+git init -q --bare -b master "$G"; git clone -q "$G" "$W" 2>/dev/null
+g() { git -C "$W" -c user.email=t@example.com -c user.name=t -c commit.gpgsign=false "$@"; }
+commit() { echo "$2" > "$W/$1"; g add "$1"; g commit -qm "$2"; }
+commit base.txt base; g push -q origin master; g remote set-head origin master
+g checkout -qb me/p; commit p1.txt p1; commit p2.txt p2; g push -q origin me/p
+g checkout -qb me/c; commit c.txt c; g push -q origin me/c
+echo '{"title":"g","repo":"o/r","units":[{"id":"p","pr":1,"branch":"me/p"},{"id":"c","pr":2,"branch":"me/c","stackOn":"me/p","stackReason":"Uses p."}]}' > "$GL/state.json"
+rp() { READY_PUSH_GH_REPO=o/r bash "$ROOT/bin/ready-push.sh" --dry-run "$W" "$GL" 2>&1; }
+expect "ready-push passes a child on its parent's head" "$(rp | grep -c 'gates passed')" 1
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; lead_lib.record_head(sys.argv[2], "me/p", sys.argv[3])' "$H" "$GL" "$(g rev-parse me/p)"
+OLD_P=$(g rev-parse me/p)
+g checkout -q me/p; g commit -q --amend -m "p2 amended"; g push -qf origin me/p; g checkout -q me/c
+expect "ready-push refuses a child of a rewritten parent, naming the fork" "$(rp | grep -c "rebase --onto origin/me/p $OLD_P me/c")" 1
+restack() { REBASE_REPO_DIR="$W" M="$ROOT/tracker/rebase.mjs" D="$GL" BASE="$1" CHILD="$(g rev-parse origin/me/c)" PARENT="${2:-}" node -e 'const e = process.env; import(e.M).then((m) => console.log(JSON.stringify(m.restackStale(e.D, { prs: [{ repo: "o/r", number: 2, base: e.BASE, branch: "me/c", head: e.CHILD, conflicting: false }, ...(e.PARENT ? [{ repo: "o/r", number: 1, base: "master", branch: "me/p", head: e.PARENT, conflicting: false }] : [])] }))))'; }
+expect "watcher restacks a child of a rewritten parent" "$(restack me/p "$(g rev-parse origin/me/p)" | grep -c '"restacked"')" 1
+g fetch -q origin
+expect "restacked child holds only its own commit" "$(g rev-list --count origin/me/p..origin/me/c) $(g merge-base --is-ancestor origin/me/p origin/me/c && echo on-parent)" "1 on-parent"
+g checkout -q me/p; g reset -q --hard origin/me/p; commit p3.txt p3; g push -q origin me/p
+expect "watcher leaves a child whose parent only gained commits" "$(restack me/p "$(g rev-parse origin/me/p)")" "[]"
+g checkout -q master; g merge -q --squash me/p; g commit -qm "p squashed"; g push -q origin master
+expect "watcher restacks a child onto the default branch after a squash merge" "$(restack master | grep -c '"restacked"')" 1
+g fetch -q origin
+expect "child of a merged parent holds only its own commit" "$(g rev-list --count origin/master..origin/me/c)" 1
+
 python3 - "$LD/state.json" <<'PY'
 import json, sys
 p = sys.argv[1]; s = json.load(open(p)); s["units"].append({"id": "whole", "branch": "whole", "status": "open", "sizeReason": "a new module that only reviews whole"}); json.dump(s, open(p, "w"))

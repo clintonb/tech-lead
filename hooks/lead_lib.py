@@ -249,7 +249,7 @@ def allowed(d, kind, branch):
 
 def stack_allowed(d, branch, base=None):
     """True when the owner wrote `allow-stack <branch>`, or the lead recorded the stack in state.json with stackOn and
-    stackReason and stackOn is the branch of a unit marked `"base": true`."""
+    stackReason on another live unit."""
     return allowed(d, "stack", branch) or stack_problem(d, branch, base) is None
 
 
@@ -262,12 +262,50 @@ def stack_problem(d, branch, base=None):
     if base is not None and base != unit["stackOn"]:
         return f"`{branch}` is recorded as stacked on `{unit['stackOn']}`, not `{base}`"
     parent = next((u for u in units if u.get("branch") == unit["stackOn"]), None)
-    if not parent or not parent.get("base"):
-        return (f"`{unit['stackOn']}` isn't a base unit. Units stack only on a unit marked `\"base\": true`, which holds nothing "
-                "but the schema and shared code they need, never a loader, endpoint or job")
-    if parent.get("stackOn"):
-        return f"`{unit['stackOn']}` is itself stacked. A base unit branches from the default branch, so no stack is ever two deep"
+    if not parent:
+        return f"`{unit['stackOn']}` isn't the branch of a unit in state.json"
+    if parent.get("status") == "dropped":
+        return f"`{unit['stackOn']}` belongs to a dropped unit. Move `{branch}` onto the default branch or a live unit"
     return None
+
+
+def recorded_base(d, branch):
+    """The branch state.json says `branch` stacks on, or None."""
+    unit = next((u for u in (load_state(d) or {}).get("units", []) if u.get("branch") == branch), None)
+    return (unit or {}).get("stackOn") or None
+
+
+HEADS_KEPT = 30
+
+
+def record_head(d, branch, sha):
+    """Remembers a head pushed to `branch` in <lead-dir>/heads.json. The watcher finds where a stacked branch forked from
+    its parent by looking for the newest remembered parent head the child contains."""
+    path = pathlib.Path(d) / "heads.json"
+    try:
+        heads = json.loads(path.read_text())
+    except (OSError, ValueError):
+        heads = {}
+    kept = [h for h in heads.get(branch, []) if h != sha] + [sha]
+    heads[branch] = kept[-HEADS_KEPT:]
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(heads, indent=2))
+    tmp.replace(path)
+
+
+def fork_point(d, cwd, parent, head="HEAD"):
+    """The newest remembered head of `parent` that `head` contains, which is where its own commits start. Falls back to
+    the merge base with origin/<parent>, which is wrong only when the parent was rewritten before anything was remembered."""
+    def git(*args):
+        return subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, timeout=30)
+    try:
+        heads = json.loads((pathlib.Path(d) / "heads.json").read_text()).get(parent, [])
+    except (OSError, ValueError):
+        heads = []
+    for sha in reversed(heads):
+        if git("merge-base", "--is-ancestor", sha, head).returncode == 0:
+            return sha
+    return git("merge-base", f"origin/{parent}", head).stdout.strip() or None
 
 
 def schema_outside_base(d, branch, repo, files):

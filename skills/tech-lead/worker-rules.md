@@ -7,6 +7,7 @@ If `~/.claude/tech-lead/worker-rules.md` exists, read it too. Its rules add to t
 ## Build
 
 - ★ Code, typecheck, lint, format, specs, commits, rebases and pushes happen in a local git worktree.
+- On a stacked unit, your branch holds only your commits on top of the parent's current head. Before each push, `git fetch` and `git rebase --onto origin/<parent> <old parent head> <branch>` if the parent moved. ready-push refuses a branch that lacks the parent's head and prints the exact command.
 - Read the repo's conventions before you write code: its `CLAUDE.md`, `AGENTS.md` and rules files, and any your brief names. Follow them over habit, for example on test layout and where a spec lives.
 - Implement the behavior bullets in your brief. Old code may show you edge cases. Never port it function by function.
 - Write through the owning module's existing functions. Add one only when none exists. Never add a service, module, enum, result type or error type the brief doesn't name.

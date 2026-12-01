@@ -6,7 +6,7 @@ Hooks enforce the rules, so they hold after the conversation is compacted and wh
 
 - **Directives survive compaction.** Every message you type in a lead session goes into a ledger file, and the lead gets it back after every compaction.
 - **No orphaned PRs.** A tracker watcher checks GitHub every minute while the board is changing, every five minutes when it is quiet, and backs off while GitHub rate-limits the account. A worker can't stop while its PR is red. The lead can't start new work while a red PR has no running owner, and a PR that stays red escalates.
-- **Local checks before a push.** Workers push only through `ready-push.sh`, which runs the repo's static checks and refuses an unrecorded stacked base.
+- **Local checks before a push.** Workers push only through `ready-push.sh`, which runs the repo's static checks, refuses an unrecorded stacked base, and refuses a stacked branch that doesn't contain its parent's current head. The watcher restacks a child when its parent is force-pushed or squash-merged.
 - **PR text passes a judge.** A Sonnet judge checks each PR title and body against your writing standard before `gh pr create`.
 - **The lead coordinates and never codes.** It can't push, open PRs, edit code or reply to review threads.
 
@@ -39,7 +39,7 @@ The owner steers a lead with a few ledger keywords, typed as ordinary messages:
 
 - `retire D<n>` drops directive D<n>. The session-start message numbers the directives.
 - `allow-prod <unit>` lets that unit's worker run a backfill, data repair, deploy or other write to a shared environment. Workers check the ledger themselves and refuse a relayed consent.
-- `allow-stack <branch>` lets a branch target a base other than the default branch.
+- `allow-stack <branch>` lets a branch target a base other than the default branch when state.json records no stack for it. A stack the lead records with `stackOn` and `stackReason` needs no keyword.
 
 Set `"closed": true` in `state.json` when the project is done. That stops the watcher and every gate.
 

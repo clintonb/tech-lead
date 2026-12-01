@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The only push path for pr-worker agents: static checks, base gate, then git push.
 # Usage: ready-push.sh [--dry-run] <repo-path> <lead-dir> [extra git push args, e.g. --force-with-lease]
-# A base other than the repo's default branch needs the unit's stackOn and stackReason in <lead-dir>/state.json, or the owner's `allow-stack <branch>`.
+# A base other than the repo's default branch needs the unit's stackOn and stackReason in <lead-dir>/state.json, or the owner's
+# `allow-stack <branch>`, and the branch must contain the parent's current head.
 set -euo pipefail
 
 DRY=""
@@ -20,14 +21,28 @@ BRANCH=$(run "git rev-parse --abbrev-ref HEAD")
 [[ "$BRANCH" != "$DEFAULT" && "$BRANCH" != "HEAD" ]] || fail "refusing to push from $BRANCH"
 run "git fetch --quiet origin $DEFAULT"
 
+LIB() { python3 -c "import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; $1" "$HERE/../hooks" "${@:2}"; }
 PR_INFO=$(gh pr view "$BRANCH" --repo "$GH_REPO" --json baseRefName,state --jq '"\(.baseRefName) \(.state)"' 2>/dev/null || echo "$DEFAULT NONE")
 BASE=${PR_INFO% *}
-if [[ "$BASE" != "$DEFAULT" ]] && ! python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; sys.exit(0 if lead_lib.stack_allowed(sys.argv[2], sys.argv[3], sys.argv[4]) else 1)' "$HERE/../hooks" "$LEAD_DIR" "$BRANCH" "$BASE"; then
-  fail "PR for $BRANCH targets $BASE, but state.json records no stack for it on a base unit. Rebase onto $DEFAULT and retarget, or ask the lead."
+# Before the PR exists, a stacked unit's base is the parent state.json records.
+if [[ "${PR_INFO#* }" == "NONE" ]]; then
+  BASE=$(LIB 'print(lead_lib.recorded_base(sys.argv[2], sys.argv[3]) or sys.argv[4])' "$LEAD_DIR" "$BRANCH" "$DEFAULT")
+fi
+if [[ "$BASE" != "$DEFAULT" ]]; then
+  WHY=$(LIB 'print("" if lead_lib.stack_allowed(sys.argv[2], sys.argv[3], sys.argv[4]) else lead_lib.stack_problem(sys.argv[2], sys.argv[3], sys.argv[4]))' "$LEAD_DIR" "$BRANCH" "$BASE")
+  [[ -z "$WHY" ]] || fail "$BRANCH is stacked on $BASE, but $WHY. Ask the lead to record the stack, or rebase onto $DEFAULT and retarget."
+  run "git fetch --quiet origin $BASE"
+  # A child that lacks its parent's current head shows the parent's old commits in its diff.
+  if ! run "git merge-base --is-ancestor origin/$BASE HEAD"; then
+    FORK=$(LIB 'print(lead_lib.fork_point(sys.argv[2], sys.argv[3], sys.argv[4]) or "<the parent commit your first commit sits on>")' "$LEAD_DIR" "$REPO" "$BASE")
+    fail "$BRANCH doesn't contain the current head of its parent $BASE, so its PR would show the parent's old commits. Move only your own commits onto it, then push again:
+  git rebase --onto origin/$BASE $FORK $BRANCH
+Check that \`git log --oneline origin/$BASE..HEAD\` lists only this unit's commits."
+  fi
 fi
 # A base unit is what other units stack on, so it carries only the shared code they need (checks.json `basePaths`).
-STRAYS=$(run "git diff --name-only origin/$DEFAULT...HEAD" | python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; print("\n".join(lead_lib.base_unit_strays(sys.argv[2], sys.argv[3], sys.argv[4], sys.stdin.read().split())))' "$HERE/../hooks" "$LEAD_DIR" "$BRANCH" "$GH_REPO")
-SCHEMA=$(run "git diff --name-only origin/$DEFAULT...HEAD" | python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; print("\n".join(lead_lib.schema_outside_base(sys.argv[2], sys.argv[3], sys.argv[4], sys.stdin.read().split())))' "$HERE/../hooks" "$LEAD_DIR" "$BRANCH" "$GH_REPO")
+STRAYS=$(run "git diff --name-only origin/$BASE...HEAD" | python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; print("\n".join(lead_lib.base_unit_strays(sys.argv[2], sys.argv[3], sys.argv[4], sys.stdin.read().split())))' "$HERE/../hooks" "$LEAD_DIR" "$BRANCH" "$GH_REPO")
+SCHEMA=$(run "git diff --name-only origin/$BASE...HEAD" | python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; print("\n".join(lead_lib.schema_outside_base(sys.argv[2], sys.argv[3], sys.argv[4], sys.stdin.read().split())))' "$HERE/../hooks" "$LEAD_DIR" "$BRANCH" "$GH_REPO")
 [[ -z "$SCHEMA" ]] || fail "$BRANCH changes the schema, but it isn't a base unit. Schema changes ship first, in a base unit on $DEFAULT, so this unit can branch from $DEFAULT once it merges. Ask the lead to move these:
 $SCHEMA"
 [[ -z "$STRAYS" ]] || fail "$BRANCH is a base unit that other units stack on, so it may only touch the shared code they need (basePaths in checks.json). Move these into their own unit:
@@ -49,10 +64,12 @@ fi
 EXTRA=""
 (( $# == 0 )) || EXTRA=" $(printf '%q ' "$@")"
 run "git push -u origin HEAD$EXTRA"
-echo "ready-push: pushed $(run 'git rev-parse HEAD')" >&2
+PUSHED=$(run 'git rev-parse HEAD')
+echo "ready-push: pushed $PUSHED" >&2
+LIB 'lead_lib.record_head(sys.argv[2], sys.argv[3], sys.argv[4])' "$LEAD_DIR" "$BRANCH" "$PUSHED" || true
 
 # A push never waits on size, but an oversized PR can't be opened or marked ready, so the lead hears about it now rather than after review rounds.
-SIZE=$(run "git diff --numstat origin/$DEFAULT...HEAD" | python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib
+SIZE=$(run "git diff --numstat origin/$BASE...HEAD" | python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib
 files = [(p, int(a)) for a, _, p in (l.split("\t", 2) for l in sys.stdin.read().splitlines()) if a.isdigit()]
 print(lead_lib.size_problem(sys.argv[2], sys.argv[4], sys.argv[3], files) or "")' "$HERE/../hooks" "$LEAD_DIR" "$BRANCH" "$GH_REPO")
 if [[ -n "$SIZE" ]]; then

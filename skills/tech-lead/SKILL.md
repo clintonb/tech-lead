@@ -79,19 +79,26 @@ A backfill, a data repair, a deploy or any write to a shared environment needs t
 ## Planning units
 
 - **Keep PRs reviewable, and use judgment on size.** Plan units so each PR does one thing a reviewer can judge in one sitting. A "common PR" or "re-architecture PR" the owner asks for is usually a set of PRs cut by layer, not one PR. Past the repo's `maxAddedLines` (default 1,000, generated files excluded) a hook refuses `gh pr create` and `gh pr ready`, and ready-push puts a `SIZE` line in your inbox. Then decide: split it by layer (the worker proposes files, lines and base for each PR), or, when the work only makes sense whole, such as a new module whose pieces can't be reviewed alone, record one sentence on why as the unit's `sizeReason` in state.json. A port, refactor or many small changes bundled together gets split. Many review rounds on one PR mean it is too big. Never ask the owner to approve a size.
-- **Schema first.** List every table, column and view the project needs before you brief anything, and put them in base units on the default branch (one, or a few by area). Brief them first and get them merged. Units that use the schema then branch from the default branch instead of stacking. ready-push refuses a migration (checks.json `schemaPaths`) in any other unit.
+- **Schema first.** List every table, column and view the project needs before you brief anything, and put them in base units on the default branch (one, or a few by area). Brief them first and get them merged. Units that use the schema then branch from the default branch, or stack on the base unit while it is open. ready-push refuses a migration (checks.json `schemaPaths`) in any other unit.
 - **A unit ships the path production runs.** When the work is automated (a scheduled job, a webhook, a queue consumer), that trigger is in the unit, and anything it needs, such as an alert, is tested against it. A manual command is a fallback, never the stand-in for a trigger you scoped out. If the trigger is blocked, ask the owner while you plan, not after the PR opens.
 - **Code that does the same job elsewhere is a map, not a template.** Name it under **Like** in the brief. An API contract you write follows the repo's current conventions for the same kind of endpoint (its newest merged example), not the older code it resembles: names, parameters, list shapes, what fields are exposed and who can call it. The old feature's name never appears in the new API or PR text, and neither does a vendor's name in a public API.
 
 ## Stacking
 
-Decide each unit's base before you brief it, in this order:
+Decide each unit's base before you brief it:
 
-1. **The default branch.** A unit that only needs code already on the default branch branches from it, even when another open PR touches nearby code.
-2. **A small base PR, then stack on it.** When several units need the same new shared code (a new table, a shared type, a base class), that code is its own unit on the default branch, marked `"base": true` in state.json, and the units stack on it. A base unit holds nothing else: a new table ships without its loader, endpoint or job, so a fix to the loader never forces a rebase of everything above it. Plan this split when you write the units, not after the first PR grows.
-3. **Anything else needs the owner.** A unit that needs another unit's unmerged behavior (a loader, an endpoint, a job) waits for that PR to merge, unless the owner writes `allow-stack <branch>`. Needing nearby code, or wanting to avoid a later conflict, is not a reason.
+1. **The default branch, by default.** A unit that only needs code already on the default branch branches from it, even when another open PR touches nearby code. Needing a shared name or constant, or only needing the other PR deployed first, is not a reason to stack. Say the merge order in your report instead.
+2. **Stack when the code builds on another unit's code.** The usual case is the pieces of a split: the second layer won't compile or pass its tests without the first. Stack it on that unit's branch, at whatever depth the split needs. Keep stacks as shallow as the split allows. When several units need the same new shared code, make that code its own small unit (`"base": true` for schema and shared types) so a fix to a loader never moves everything above it.
 
-A base unit branches from the default branch, so a stack is never two deep. Record every stack before the brief goes out: set `stackOn` to the base unit's branch and `stackReason` to one sentence on what the unit uses from it. The gates refuse any other base, and ready-push refuses a base unit whose diff leaves the repo's `basePaths` in checks.json. When the base merges, GitHub retargets the stacked PR and the watcher rebases it. Clear `stackOn` then.
+Record every stack before the brief goes out: set `stackOn` to the parent unit's branch and `stackReason` to one sentence on what the unit uses from it. That record is the whole approval. Never ask the owner to allow a stack.
+
+**Keep every stack rebased.** Each stacked PR holds only its own commits on top of its parent's current head, so its diff shows only its own work and the tracker can show what builds on what.
+- ready-push refuses a stacked branch that doesn't contain its parent's current head, and prints the `git rebase --onto` command that moves only the unit's own commits.
+- When a parent is force-pushed or squash-merged, the watcher replays each child's own commits onto the new base, parents first, and force-pushes it. A parent that only gained commits leaves its children alone, because their diffs stay clean and every push costs CI.
+- A restack that conflicts, or a PR based on a branch with no open PR (a dropped or closed parent), turns red with the command to run. Route it to the owning worker like any other blocker.
+- When you split a PR, close the old one, move each child onto its new parent in the same pass, and clear `stackOn` once its parent merges.
+
+A gate that refuses one action refuses only that action. Read its message, take the route it leaves open, and keep existing PRs rebased meanwhile.
 
 ## Answering the owner
 

@@ -44,7 +44,7 @@ def main():
     stack = STACK_HINT.search(brief)
     if (stack or unit.get("stackOn")) and not lead_lib.stack_allowed(dir_, unit.get("branch", "")):
         why = lead_lib.stack_problem(dir_, unit.get("branch", ""))
-        return lead_lib.deny(f"Unit {unit_id} stacks, but {why}. Branch from the default branch, or follow the stacking order in the tech-lead skill: extract the shared code into its own base unit first.")
+        return lead_lib.deny(f"Unit {unit_id} stacks, but {why}. Record stackOn (the parent unit's branch) and stackReason for it in state.json, or branch from the default branch.")
 
     try:
         view = lead_lib.tracker_json(dir_)

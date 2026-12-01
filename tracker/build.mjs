@@ -10,7 +10,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSy
 import { basename, join, resolve } from 'node:path';
 import { classify, fetchPrs, isRateLimited, labelOfKey, prKey, prLabel, unitRepo } from './pr-state.mjs';
 import { liveOwners } from './owners.mjs';
-import { rebaseConflicting } from './rebase.mjs';
+import { rebaseConflicting, restackStale } from './rebase.mjs';
 import { option, ownerName } from './config.mjs';
 
 // Every watcher shares one GitHub GraphQL budget, so a board that isn't changing polls less often.
@@ -87,6 +87,10 @@ export function collect(dir) {
     } else if (rb?.result === 'no-checkout' && rb.head === c.head) {
       c.actions = c.actions.map((a) => (a === conflict ? `${conflict}, no local checkout of ${c.repo} to auto-rebase: rebase it by hand` : a));
     }
+    if (rb?.result === 'restack-conflict' && rb.head === c.head) {
+      c.state = 'red';
+      c.actions.push(`still holds the old commits of ${rb.onto === unit?.stackOn ? 'its parent' : 'its merged parent'} ${unit?.stackOn ?? ''}, and auto-restack conflicts${rb.files.length ? ` in ${rb.files.join(', ')}` : ''}: git rebase --onto origin/${rb.onto} ${rb.fork} ${c.branch}`);
+    }
     if (unit?.labBlocksReview && !unit.lab && (c.state === 'yellow' || c.state === 'green')) {
       c.state = 'waiting';
       c.waits.push(`lab run ${ownerName()} made a blocker is not recorded`);
@@ -94,6 +98,15 @@ export function collect(dir) {
     prs.push(c);
   }
 
+  for (const p of prs) {
+    const parent = prs.find((q) => q.repo === p.repo && q.branch === p.base);
+    p.parentLabel = parent ? `${parent.label} ${parent.title}` : null;
+    p.childLabels = prs.filter((q) => q.repo === p.repo && q.base === p.branch).map((q) => q.label);
+    if (!parent && !['master', 'main'].includes(p.base)) {
+      p.state = 'red';
+      p.actions.push(`based on ${p.base}, which has no open PR: move this PR's own commits onto the default branch or a live parent and retarget`);
+    }
+  }
   const openKeys = new Set(prs.map((p) => p.key));
   const stacks = repos.flatMap((repo) => fetchStacks(repo, new Set(prs.filter((p) => p.repo === repo).map((p) => p.number))));
   const byKey = new Map(prs.map((p) => [p.key, p]));
@@ -121,8 +134,11 @@ export function collect(dir) {
 
 const stackNote = (p) => (p.stack
   ? `<br><small><a href="${esc(p.stack.url)}">stack #${p.stack.number}</a>, ${p.stack.position} of ${p.stack.size}${p.stack.mergesAfter.length ? `, merges after ${p.stack.mergesAfterLabels.join(', ')}` : ', merges first'}</small>`
-  : !['master', 'main'].includes(p.base) ? `<br><small class="warn">based on ${esc(p.base)}, not in a GitHub stack</small>` : '');
-const prCell = (p) => `<a href="${esc(p.url)}">${esc(p.label)}</a> ${esc(p.title)}${stackNote(p)}`;
+  : ['master', 'main'].includes(p.base) ? ''
+    : p.parentLabel ? `<br><small>builds on ${esc(p.parentLabel)}</small>`
+      : `<br><small class="warn">based on ${esc(p.base)}, which has no open PR</small>`);
+const childNote = (p) => (p.childLabels?.length ? `<br><small>${esc(p.childLabels.join(', '))} ${p.childLabels.length === 1 ? 'builds' : 'build'} on this</small>` : '');
+const prCell = (p) => `<a href="${esc(p.url)}">${esc(p.label)}</a> ${esc(p.title)}${stackNote(p)}${childNote(p)}`;
 const size = (p) => `+${p.additions.toLocaleString('en-US')}/&minus;${p.deletions.toLocaleString('en-US')}`;
 
 const ANSWERED_DAYS = 3;
@@ -203,6 +219,7 @@ function watch(dir) {
       notify(dir, view);
       const prs = [...view.inProgress, ...view.awaiting, ...view.autoMerging];
       try { rebaseConflicting(dir, { prs }); } catch (e) { log(`rebase failed: ${e.message.split('\n')[0]}`); }
+      try { restackStale(dir, { prs }); } catch (e) { log(`restack failed: ${e.message.split('\n')[0]}`); }
       const sig = JSON.stringify(prs.map((p) => [p.key, p.state, p.head, p.actions, p.waits, p.ownerLive]).sort());
       quiet = sig === lastSig ? quiet + 1 : 0;
       lastSig = sig;
@@ -397,7 +414,7 @@ if (import.meta.url !== `file://${process.argv[1]}`) {
   // Imported as a module: run nothing.
 } else if (args.includes('--json')) {
   const v = collect(dir);
-  const brief = (p) => ({ repo: p.repo, number: p.number, label: p.label, url: p.url, state: p.state, draft: p.draft, paused: p.paused, autoMerge: Boolean(p.autoMerge), owner: p.owner, ownerLive: p.ownerLive, actions: p.actions, waits: p.waits, stack: p.stack ?? null });
+  const brief = (p) => ({ repo: p.repo, number: p.number, label: p.label, url: p.url, state: p.state, draft: p.draft, paused: p.paused, autoMerge: Boolean(p.autoMerge), owner: p.owner, ownerLive: p.ownerLive, actions: p.actions, waits: p.waits, stack: p.stack ?? null, base: p.base, buildsOn: p.parentLabel ?? null, builtOnBy: p.childLabels ?? [] });
   console.log(JSON.stringify({ awaiting: v.awaiting.map(brief), autoMerging: v.autoMerging.map(brief), inProgress: v.inProgress.map(brief), orphans: v.orphans.map(brief), stacks: v.stacks, notStarted: v.notStarted.map((u) => u.id), questions: readJson(join(dir, 'questions.json'), []).filter((q) => q.status === 'open' || q.status === 'pending') }, null, 2));
 } else if (args.includes('--watch')) {
   watch(dir);
