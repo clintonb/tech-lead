@@ -248,13 +248,43 @@ def allowed(d, kind, branch):
 
 
 def stack_allowed(d, branch, base=None):
-    """True when the owner wrote `allow-stack <branch>`, or the lead recorded the stack in state.json with stackOn and stackReason."""
-    if allowed(d, "stack", branch):
-        return True
-    for u in (load_state(d) or {}).get("units", []):
-        if u.get("branch") == branch and u.get("stackOn") and (u.get("stackReason") or "").strip():
-            return base is None or base == u["stackOn"]
-    return False
+    """True when the owner wrote `allow-stack <branch>`, or the lead recorded the stack in state.json with stackOn and
+    stackReason and stackOn is the branch of a unit marked `"base": true`."""
+    return allowed(d, "stack", branch) or stack_problem(d, branch, base) is None
+
+
+def stack_problem(d, branch, base=None):
+    """Why the lead's recorded stack for `branch` doesn't count, or None when it does."""
+    units = (load_state(d) or {}).get("units", [])
+    unit = next((u for u in units if u.get("branch") == branch), None)
+    if not unit or not unit.get("stackOn") or not (unit.get("stackReason") or "").strip():
+        return f"state.json records no stack for `{branch}` (stackOn and stackReason)"
+    if base is not None and base != unit["stackOn"]:
+        return f"`{branch}` is recorded as stacked on `{unit['stackOn']}`, not `{base}`"
+    parent = next((u for u in units if u.get("branch") == unit["stackOn"]), None)
+    if not parent or not parent.get("base"):
+        return (f"`{unit['stackOn']}` isn't a base unit. Units stack only on a unit marked `\"base\": true`, which holds nothing "
+                "but the shared code they need (a table, a shared type), never a loader, endpoint or job")
+    return None
+
+
+def repo_config(repo):
+    """The repo's entry in checks.json, the user's copy when there is one."""
+    personal = DATA / "checks.json"
+    try:
+        cfg = json.loads((personal if personal.exists() else TRACKER / "checks.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    return cfg.get(repo) or cfg.get("default") or {}
+
+
+def base_unit_strays(d, branch, repo, files):
+    """Files a base unit's diff touches outside the repo's `basePaths`. Empty when the unit isn't a base or no paths are set."""
+    unit = next((u for u in (load_state(d) or {}).get("units", []) if u.get("branch") == branch), None)
+    patterns = repo_config(repo).get("basePaths") or []
+    if not unit or not unit.get("base") or not patterns:
+        return []
+    return [f for f in files if not any(re.search(p, f) for p in patterns)]
 
 
 def first_user_text(transcript_path):

@@ -24,7 +24,7 @@ Your lead directory is `~/.claude/leads/<project>/`, whichever config dir the se
   { "title": "Order export", "repo": "acme/shop", "plan": "/abs/path/plan.md", "pageId": "<tracker page id, optional>",
     "branchPrefixes": ["me/export-"],
     "units": [ { "id": "csv", "title": "Export orders as CSV", "branch": "me/export-csv",
-                 "pr": 1234, "owner": "export-csv", "stackOn": null, "stackReason": null, "labRequired": false, "lab": null, "status": "open" } ] }
+                 "pr": 1234, "owner": "export-csv", "base": false, "stackOn": null, "stackReason": null, "labRequired": false, "lab": null, "status": "open" } ] }
   ```
 
   - `plan` is the approved plan, when there is one. Read it before you brief a unit, re-scope one or answer a scope question, and follow it instead of re-deriving it.
@@ -72,15 +72,20 @@ Decide whatever the plan, the ticket or a directive already settles, and whateve
 
 A backfill, a data repair, a deploy or any write to a shared environment needs the owner's consent as an `allow-prod <unit>` line in `directives.md`. Only the owner can write one, because only their own prompts reach the ledger. Workers check for the line themselves and refuse a relay from you, so don't relay consent. Ask the owner to type `allow-prod <unit>`. When they do, tell the worker the D number.
 
+## Planning units
+
+- **A unit ships the path production runs.** When the work is automated (a scheduled job, a webhook, a queue consumer), that trigger is in the unit, and anything it needs, such as an alert, is tested against it. A manual command is a fallback, never the stand-in for a trigger you scoped out. If the trigger is blocked, ask the owner while you plan, not after the PR opens.
+- **Code that does the same job elsewhere is a map, not a template.** Name it under **Like** in the brief. An API contract you write follows the repo's current conventions for the same kind of endpoint (its newest merged example), not the older code it resembles: names, parameters, list shapes, what fields are exposed and who can call it. The old feature's name never appears in the new API or PR text, and neither does a vendor's name in a public API.
+
 ## Stacking
 
 Decide each unit's base before you brief it, in this order:
 
 1. **The default branch.** A unit that only needs code already on the default branch branches from it, even when another open PR touches nearby code.
-2. **A small base PR, then stack on it.** When several units need the same new shared code (a base class, a shared helper, a schema change), extract only that code into its own unit on the default branch, and stack the units on it.
-3. **Stack on a large PR.** A last resort, for when a unit truly can't work without another unit's unmerged behavior. Needing nearby code, or wanting to avoid a later conflict, is not a reason.
+2. **A small base PR, then stack on it.** When several units need the same new shared code (a new table, a shared type, a base class), that code is its own unit on the default branch, marked `"base": true` in state.json, and the units stack on it. A base unit holds nothing else: a new table ships without its loader, endpoint or job, so a fix to the loader never forces a rebase of everything above it. Plan this split when you write the units, not after the first PR grows.
+3. **Anything else needs the owner.** A unit that needs another unit's unmerged behavior (a loader, an endpoint, a job) waits for that PR to merge, unless the owner writes `allow-stack <branch>`. Needing nearby code, or wanting to avoid a later conflict, is not a reason.
 
-Record every stack before the brief goes out: set `stackOn` to the base branch and `stackReason` to one sentence on what the unit uses from it. The gates refuse any other base without them. When the base merges, GitHub retargets the stacked PR and the watcher rebases it. Clear `stackOn` then.
+Record every stack before the brief goes out: set `stackOn` to the base unit's branch and `stackReason` to one sentence on what the unit uses from it. The gates refuse any other base, and ready-push refuses a base unit whose diff leaves the repo's `basePaths` in checks.json. When the base merges, GitHub retargets the stacked PR and the watcher rebases it. Clear `stackOn` then.
 
 ## Answering the owner
 

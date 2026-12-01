@@ -33,7 +33,10 @@ cat > "$LD/state.json" <<J
  {"id":"red","pr":$RED_PR,"owner":"w-red"},
  {"id":"merged","pr":$MERGED,"owner":"w-m"},
  {"id":"fresh","branch":"me/new-feature","owner":null},
- {"id":"stacked","branch":"me/on-base","owner":null,"stackOn":"me/shared-base","stackReason":"Uses the shared base class from the base PR."}]}
+ {"id":"shared","branch":"me/shared-base","owner":null,"base":true},
+ {"id":"loader","branch":"me/loader","owner":null},
+ {"id":"stacked","branch":"me/on-base","owner":null,"stackOn":"me/shared-base","stackReason":"Uses the shared base class from the base PR."},
+ {"id":"on-loader","branch":"me/on-loader","owner":null,"stackOn":"me/loader","stackReason":"Reads the table the loader PR adds."}]}
 J
 
 PRC="gh pr"" create"
@@ -47,6 +50,12 @@ check "unrecorded stacked PR" deny role-gate.py "$(pre pr-worker Bash "{\"comman
 check "non-draft PR" deny role-gate.py "$(pre pr-worker Bash "{\"command\":\"$PRC --body-file b.md --title x\"}")"
 check "recorded stack on its base" allow role-gate.py "$(pre pr-worker Bash "{\"command\":\"$PRC --draft --base me/shared-base --head me/on-base --body-file b.md --title x\"}")"
 check "recorded stack on the wrong base" deny role-gate.py "$(pre pr-worker Bash "{\"command\":\"$PRC --draft --base me/other --head me/on-base --body-file b.md --title x\"}")"
+check "recorded stack on a unit that isn't a base" deny role-gate.py "$(pre pr-worker Bash "{\"command\":\"$PRC --draft --base me/loader --head me/on-loader --body-file b.md --title x\"}")"
+check "worker top-level PR comment" deny role-gate.py "$(pre pr-worker Bash '{"command":"gh pr comment 1234 --body \"Fixed in abc\""}')"
+check "worker posts a review body" deny role-gate.py "$(pre pr-worker Bash '{"command":"gh api repos/o/r/pulls/1234/reviews -f event=COMMENT -f body=done"}')"
+check "lead top-level PR comment" deny role-gate.py "$(pre tech-lead Bash '{"command":"gh pr comment 1234 --body \"Addressed\""}')"
+check "worker reads reviews" allow role-gate.py "$(pre pr-worker Bash '{"command":"gh api repos/o/r/pulls/1234/reviews/99/comments"}')"
+check "worker thread reply" allow role-gate.py "$(pre pr-worker Bash '{"command":"gh api repos/o/r/pulls/1234/comments/55/replies -f body=Fixed"}')"
 check "draft PR on the default branch" allow role-gate.py "$(pre pr-worker Bash "{\"command\":\"$PRC --draft --body-file b.md --title x\"}")"
 check "worker retitles PR" deny role-gate.py "$(pre pr-worker Bash '{"command":"gh pr edit 1234 --title y"}')"
 check "lead git push" deny role-gate.py "$(pre tech-lead Bash '{"command":"git push"}')"
@@ -54,6 +63,14 @@ check "lead edits repo code" deny role-gate.py "$(pre tech-lead Edit "$CODE")"
 check "lead writes its state" allow role-gate.py "$(pre tech-lead Write "{\"file_path\":\"$LD/state.json\"}")"
 check "lead lists PRs" allow role-gate.py "$(pre tech-lead Bash '{"command":"gh pr list --author @me"}')"
 check "non-lead session untouched" allow role-gate.py "$(pre "" Bash '{"command":"git push"}')"
+
+mkdir -p "$TECH_LEAD_HOME/tech-lead"; echo '{"default":{"basePaths":["/entities/","/migrations/"]}}' > "$TECH_LEAD_HOME/tech-lead/checks.json"
+strays() { printf '%s\n' "${@:2}" | python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; print(" ".join(lead_lib.base_unit_strays(sys.argv[2], sys.argv[3], "o/r", sys.stdin.read().split())))' "$H" "$LD" "$1"; }
+expect() { if [[ "$2" == "$3" ]]; then PASS=$((PASS+1)); echo "ok   $1"; else FAILN=$((FAILN+1)); echo "FAIL $1 (expected '$3', got '$2')"; fi; }
+expect "base unit with only schema files" "$(strays me/shared-base src/x/entities/a.entity.ts db/migrations/1-a.ts)" ""
+expect "base unit carrying a loader" "$(strays me/shared-base src/x/entities/a.entity.ts src/x/loader.service.ts)" "src/x/loader.service.ts"
+expect "non-base unit is not path-limited" "$(strays me/loader src/x/loader.service.ts)" ""
+rm "$TECH_LEAD_HOME/tech-lead/checks.json"
 
 check "lead spawns general-purpose with a stacked brief" deny lead-fanout-gate.py "$(pre tech-lead Agent "$(spawn general-purpose 'Your branch is `me/next`, from `origin/me/other-feature` (#1234).')")"
 check "pr-worker brief without UNIT" deny lead-fanout-gate.py "$(pre tech-lead Agent "$(spawn tech-lead:pr-worker 'Build the vendor loader.')")"

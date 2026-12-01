@@ -53,7 +53,7 @@ Ask which repos the leads will work in. For each one, list its CI job and status
 - `ignore`: checks that never matter for readiness, such as policy bots that stay pending on drafts.
 - anything else counts as a static check, which must pass before the PR is ready.
 
-Confirm the sorting with the user, then write `~/.claude/tech-lead/checks.json` with a `default` entry and one `"owner/name"` entry per repo that differs. Patterns are case-insensitive regular expressions. Set `"reviewBot": false` on a repo where the review bot doesn't run. Merge with any existing file rather than dropping repos the user didn't mention.
+Confirm the sorting with the user, then write `~/.claude/tech-lead/checks.json` with a `default` entry and one `"owner/name"` entry per repo that differs. Patterns are case-insensitive regular expressions. Set `"reviewBot": false` on a repo where the review bot doesn't run. Set `"basePaths"` to regular expressions for the files a base unit may touch (entities, migrations, shared types), so a PR other units stack on stays free of loaders and endpoints. Merge with any existing file rather than dropping repos the user didn't mention.
 
 ```json
 {

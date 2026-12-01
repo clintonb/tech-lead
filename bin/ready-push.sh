@@ -23,8 +23,12 @@ run "git fetch --quiet origin $DEFAULT"
 PR_INFO=$(gh pr view "$BRANCH" --repo "$GH_REPO" --json baseRefName,state --jq '"\(.baseRefName) \(.state)"' 2>/dev/null || echo "$DEFAULT NONE")
 BASE=${PR_INFO% *}
 if [[ "$BASE" != "$DEFAULT" ]] && ! python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; sys.exit(0 if lead_lib.stack_allowed(sys.argv[2], sys.argv[3], sys.argv[4]) else 1)' "$HERE/../hooks" "$LEAD_DIR" "$BRANCH" "$BASE"; then
-  fail "PR for $BRANCH targets $BASE, but state.json records no stack for it. Rebase onto $DEFAULT and retarget, or have the lead set stackOn and stackReason."
+  fail "PR for $BRANCH targets $BASE, but state.json records no stack for it on a base unit. Rebase onto $DEFAULT and retarget, or ask the lead."
 fi
+# A base unit is what other units stack on, so it carries only the shared code they need (checks.json `basePaths`).
+STRAYS=$(run "git diff --name-only origin/$DEFAULT...HEAD" | python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; print("\n".join(lead_lib.base_unit_strays(sys.argv[2], sys.argv[3], sys.argv[4], sys.stdin.read().split())))' "$HERE/../hooks" "$LEAD_DIR" "$BRANCH" "$GH_REPO")
+[[ -z "$STRAYS" ]] || fail "$BRANCH is a base unit that other units stack on, so it may only touch the shared code they need (basePaths in checks.json). Move these into their own unit:
+$STRAYS"
 
 
 echo "ready-push: $BRANCH, base $BASE. Running static checks..." >&2

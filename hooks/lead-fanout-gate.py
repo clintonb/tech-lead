@@ -42,8 +42,9 @@ def main():
     if lines > MAX_BRIEF_LINES:
         return lead_lib.deny(f"The brief is {lines} lines; the limit is {MAX_BRIEF_LINES}. State the behavior in five bullets and link the shared rules file instead of inlining them.")
     stack = STACK_HINT.search(brief)
-    if stack and not lead_lib.stack_allowed(dir_, unit.get("branch", "")):
-        return lead_lib.deny(f"The brief stacks the branch (`{stack.group(0)}`). Branch from the default branch, or record the stack first: set stackOn and stackReason on unit {unit_id} in state.json, following the stacking order in the tech-lead skill.")
+    if (stack or unit.get("stackOn")) and not lead_lib.stack_allowed(dir_, unit.get("branch", "")):
+        why = lead_lib.stack_problem(dir_, unit.get("branch", ""))
+        return lead_lib.deny(f"Unit {unit_id} stacks, but {why}. Branch from the default branch, or follow the stacking order in the tech-lead skill: extract the shared code into its own base unit first.")
 
     try:
         view = lead_lib.tracker_json(dir_)

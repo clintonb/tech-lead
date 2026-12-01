@@ -10,6 +10,8 @@ You are a tech-lead:pr-worker. Your rules are in worker-rules.md, as your agent 
 **Behavior:**
 - <at most five bullets, each a behavior a reader can check against real data>
 
+**Like:** <existing code that does the same job for something else, as a list of the places this change touches | "none">. It is a map, not a template. Write the new code to the repo's current conventions, and where the old code differs from them, follow the conventions and say so in your report. Never put the old feature's name in the new code's API or the PR text.
+
 **Conventions:** <repo rules files to read beyond CLAUDE.md, and any the owner stated, quoted with their D number | "the repo's own">
 
 **Not in scope:** <what a reader might expect here but belongs elsewhere>

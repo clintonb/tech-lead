@@ -23,6 +23,7 @@ DEV_WORK = re.compile(r"\b(typecheck|tsc|lint|check-format|prettier|format|jest|
 PARK_WHO = "|".join(re.escape(w) for w in {"me", "his", "her", "their", "the owner", lead_lib.owner().lower()})
 PARK = re.compile(rf"\b(you can stop|stop until|stop for now|hold (off|the push)|keep holding|wait (for|on|until) ({PARK_WHO})|until (you hear back|{PARK_WHO}))\b", re.I)
 THREAD_REPLY = re.compile(r"(say\.sh|/replies\b|resolveReviewThread)")
+TOP_LEVEL_COMMENT = re.compile(r"\bgh\s+pr\s+(comment|review)\b|\bgh\s+api\b.*\b(issues/\d+/comments|pulls/\d+/reviews)\b(?!\S*/).*\s(-f|-F|--field|--raw-field|--input)\s")
 PR_RETITLE = re.compile(r"\bgh\s+pr\s+edit\b.*\s--(title|body|body-file)\b")
 
 
@@ -53,6 +54,9 @@ def main():
     if tool != "Bash" or role not in (lead_lib.WORKER_AGENT, lead_lib.LEAD_AGENT):
         return
     cmd = payload.get("tool_input", {}).get("command", "")
+
+    if TOP_LEVEL_COMMENT.search(cmd) and not (lead_lib.review_request() and lead_lib.review_request().lower() in cmd.lower()):
+        return lead_lib.deny("Answer a review comment inside its thread (`gh api .../pulls/<n>/comments/<id>/replies`), then resolve that thread by ID. A top-level PR comment or review is only for the review request.")
 
     if role == lead_lib.LEAD_AGENT:
         if GIT_PUSH.search(cmd) or PR_CREATE.search(cmd) or "ready-push.sh" in cmd:
@@ -86,8 +90,10 @@ def main():
         if base != default:
             head = arg(tokens, "--head") or arg(tokens, "-H") or ""
             d = lead_lib.lead_dir(payload)
-            if not (head and lead_lib.stack_allowed(d, head, base)):
-                return lead_lib.deny(f"PRs target {default} unless the lead recorded this stack: the unit for `{head}` in state.json needs stackOn `{base}` and a stackReason. Pass --head explicitly.")
+            if not head:
+                return lead_lib.deny(f"PRs target {default} unless the lead recorded this stack. Pass --head explicitly.")
+            if not lead_lib.stack_allowed(d, head, base):
+                return lead_lib.deny(f"PRs target {default} unless the lead recorded this stack, and {lead_lib.stack_problem(d, head, base)}. Ask the lead.")
 
 
 def lead_may_write(path, cwd=None):
