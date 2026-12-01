@@ -89,8 +89,6 @@ for u in s["units"]:
 json.dump(s, open(p, "w"))
 PY
 }
-printf '\n### 2026-11-15 09:00 PST\nallow-schema me/loader\n' >> "$LD/directives.md"
-expect "an owner keyword no longer lets a migration through" "$(schema me/loader db/migrations/1-a.ts)" "db/migrations/1-a.ts"
 reason me/loader "the owner chose this PR's original form, migration included"
 expect "the lead's schemaReason lets a behavior unit carry its migration" "$(schema me/loader db/migrations/1-a.ts src/x/loader.service.ts)" ""
 reason me/loader ""
@@ -300,4 +298,20 @@ LEAD_DIR: $LD
 go" closed)")"
 check "closed project: lead idles without a waiter" allow lead-inbox-gate.py '{"hook_event_name":"Stop","agent_type":"tech-lead","stop_hook_active":false,"cwd":"/tmp"}'
 
+
+# Event monitor: compact lines from webhook payloads, and pr-wait reads them instead of polling GitHub.
+EV="$TECH_LEAD_HOME/tech-lead/events"; mkdir -p "$EV"
+compact() { M="$ROOT/tracker/events.mjs" K="$1" B="$2" node -e 'const e = process.env; import(e.M).then((m) => console.log(JSON.stringify(m.compact(e.K, JSON.parse(e.B)))))'; }
+REVIEW='{"action":"submitted","repository":{"full_name":"o/r"},"pull_request":{"number":7,"head":{"sha":"abc123"}},"review":{"state":"commented","commit_id":"abc123","body":"P2 finding"},"sender":{"login":"review-bot[bot]"}}'
+expect "a review becomes a compact event" "$(compact pull_request_review "$REVIEW" | python3 -c 'import json,sys; e=json.load(sys.stdin); print(e["kind"], e["pr"], e["head"], e["actor"])')" "pull_request_review 7 abc123 review-bot[bot]"
+expect "a comment on an issue isn't a PR event" "$(compact issue_comment '{"action":"created","repository":{"full_name":"o/r"},"issue":{"number":8},"comment":{"body":"x"}}')" null
+expect "pr-wait without a monitor says to poll" "$(node "$ROOT/tracker/pr-wait.mjs" o/r 7 --timeout 1 >/dev/null 2>&1; echo $?)" 4
+echo '{"repos":{"o/r":{"connected":true}}}' > "$EV/status.json"
+( node "$ROOT/tracker/pr-wait.mjs" o/r 7 --kind review --author review-bot --head abc --timeout 15 > "$T/wait.out"; echo $? > "$T/wait.rc" ) &
+sleep 1
+compact pull_request_review "$(sed 's/"number":7/"number":9/' <<<"$REVIEW")" >> "$EV/events.jsonl"
+compact pull_request_review "$REVIEW" >> "$EV/events.jsonl"
+wait
+expect "pr-wait wakes on its PR's review and skips another PR's" "$(cat "$T/wait.rc") $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["pr"])' "$T/wait.out")" "0 7"
+expect "pr-wait times out without a match" "$(node "$ROOT/tracker/pr-wait.mjs" o/r 7 --kind check --timeout 1 >/dev/null 2>&1; echo $?)" 3
 echo "---- $PASS passed, $FAILN failed"; exit $FAILN

@@ -6,6 +6,7 @@ import pathlib
 import re
 import shutil
 import subprocess
+import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BIN = ROOT / "bin"
@@ -505,6 +506,22 @@ def default_branch(cwd):
     return out or "master"
 
 
+def ensure_events():
+    """Starts the machine's one event monitor (tracker/events.mjs) unless its status file shows it running."""
+    status = DATA / "events" / "status.json"
+    try:
+        if time.time() - status.stat().st_mtime < 75:
+            return False
+    except OSError:
+        pass
+    if subprocess.run(["pgrep", "-f", "tracker/events.mjs"], capture_output=True, text=True).stdout.strip():
+        return False
+    (DATA / "events").mkdir(parents=True, exist_ok=True)
+    log = open(DATA / "events" / "daemon.log", "a")
+    subprocess.Popen([node(), str(TRACKER / "events.mjs")], stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True)
+    return True
+
+
 def ensure_watcher(d):
     """Starts the tracker watcher for lead dir d unless one is running. It rebuilds the tracker every minute and publishes it when a publisher is set."""
     if os.environ.get("TECH_LEAD_NO_WATCHER"):
@@ -512,6 +529,7 @@ def ensure_watcher(d):
     d = str(d).rstrip("/")
     if closed(load_state(d)):
         return False
+    ensure_events()
     running = subprocess.run(["pgrep", "-f", f"build.mjs {d} --watch"], capture_output=True, text=True).stdout.strip()
     if running:
         return False

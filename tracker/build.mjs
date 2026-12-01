@@ -6,18 +6,21 @@
 //              version of state.pageId, or a new org page whose id is saved there
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { classify, fetchPrs, isRateLimited, labelOfKey, prKey, prLabel, unitRepo } from './pr-state.mjs';
 import { liveOwners } from './owners.mjs';
 import { rebaseConflicting, restackStale } from './rebase.mjs';
 import { option, ownerName } from './config.mjs';
+import { EVENTS, forwardedRepos } from './events.mjs';
 
 // Every watcher shares one GitHub GraphQL budget, so a board that isn't changing polls less often.
 const FAST_MS = 60 * 1000;
 const SLOW_MS = 5 * 60 * 1000;
 const QUIET_TICKS = 5;
 const WAKE_CHECK_MS = 15 * 1000;
+// With the event monitor receiving every repo of the lead, a tick runs on their events, and this often regardless.
+const EVENT_SAFETY_MS = 15 * 60 * 1000;
 // With nothing to watch for, a watcher exits rather than spend the shared budget. The lead's hooks start it again.
 const LEAD_IDLE_MS = 15 * 60 * 1000;
 const IDLE_TICKS = 2;
@@ -254,14 +257,38 @@ function watch(dir) {
         log(`build failed: ${e.message.split('\n')[0]}`);
       }
     }
-    const due = Date.now() + delay;
+    const repos = leadRepos(dir);
+    const forwarded = forwardedRepos();
+    const evented = limited === 0 && repos.size && forwarded && [...repos].every((r) => forwarded.has(r));
+    const due = Date.now() + (evented ? EVENT_SAFETY_MS : delay);
     const since = stateMtime();
+    let offset = eventsSize();
     const wait = () => {
-      if (Date.now() >= due || stateMtime() !== since) { tick(); } else { setTimeout(wait, Math.min(WAKE_CHECK_MS, due - Date.now())); }
+      const size = eventsSize();
+      const event = evented && size !== offset && newEventFor(repos, offset, size);
+      offset = size;
+      if (Date.now() >= due || stateMtime() !== since || event) { tick(); } else { setTimeout(wait, Math.min(WAKE_CHECK_MS, due - Date.now())); }
     };
     setTimeout(wait, Math.min(WAKE_CHECK_MS, delay));
   };
   tick();
+}
+
+function leadRepos(dir) {
+  const s = readJson(join(dir, 'state.json'), {});
+  return new Set([s.repo, ...(s.units ?? []).map((u) => u.repo)].filter((r) => typeof r === 'string' && r.includes('/')));
+}
+
+const eventsSize = () => { try { return statSync(EVENTS).size; } catch { return 0; } };
+
+// True when the event log grew between from and to with an event for one of repos. A rotated log counts as new.
+function newEventFor(repos, from, to) {
+  if (to < from) { return true; }
+  const buf = Buffer.alloc(to - from);
+  const fd = openSync(EVENTS, 'r');
+  try { readSync(fd, buf, 0, buf.length, from); } finally { closeSync(fd); }
+  const text = buf.toString('utf8');
+  return text.split('\n').some((line) => { try { return repos.has(JSON.parse(line).repo); } catch { return false; } });
 }
 
 // No work: nothing a worker or a pending check could change, and a lead that hasn't acted for LEAD_IDLE_MS. A red PR
