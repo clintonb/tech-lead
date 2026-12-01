@@ -40,6 +40,7 @@ The owner steers a lead with a few ledger keywords, typed as ordinary messages:
 - `retire D<n>` drops directive D<n>. The session-start message numbers the directives.
 - `allow-prod <unit>` lets that unit's worker run a backfill, data repair, deploy or other write to a shared environment. Workers check the ledger themselves and refuse a relayed consent.
 - `allow-stack <branch>` lets a branch target a base other than the default branch when state.json records no stack for it. A stack the lead records with `stackOn` and `stackReason` needs no keyword.
+- `allow-schema <branch>` lets a unit that isn't a base unit carry its own schema changes.
 
 Set `"closed": true` in `state.json` when the project is done. That stops the watcher and every gate.
 

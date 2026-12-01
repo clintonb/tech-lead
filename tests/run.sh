@@ -23,7 +23,7 @@ mk() { python3 -c 'import json,sys; print(json.dumps({"type":"user","message":{"
 stop() { python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"SubagentStop","agent_type":sys.argv[1],"agent_transcript_path":sys.argv[2],"stop_hook_active":False}))' "$@"; }
 
 RED_PR=""
-for n in $(gh pr list --repo "$REPO" --author @me --state open --limit 50 --json number --jq '.[].number'); do
+for n in $(gh pr list --repo "$REPO" --author @me --state open --limit 200 --json number --jq '.[].number'); do
   if [[ "$(node "$ROOT/tracker/pr-state.mjs" --repo "$REPO" "$n" | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"])')" == red ]]; then RED_PR=$n; break; fi
 done
 [[ -n "$RED_PR" ]] || { echo "no red PR of yours is open in $REPO; the orphan and stop tests need one"; exit 2; }
@@ -80,6 +80,11 @@ echo '{"default":{"schemaPaths":["/migrations/"]}}' > "$TECH_LEAD_HOME/tech-lead
 schema() { printf '%s\n' "${@:2}" | python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; print(" ".join(lead_lib.schema_outside_base(sys.argv[2], sys.argv[3], "o/r", sys.stdin.read().split())))' "$H" "$LD" "$1"; }
 expect "behavior unit carrying a migration" "$(schema me/loader db/migrations/1-a.ts src/x/loader.service.ts)" "db/migrations/1-a.ts"
 expect "base unit carrying a migration" "$(schema me/shared-base db/migrations/1-a.ts)" ""
+printf '\n### 2026-11-15 09:00 PST\nallow-schema me/loader\n' >> "$LD/directives.md"
+expect "owner lets a behavior unit carry its migration" "$(schema me/loader db/migrations/1-a.ts src/x/loader.service.ts)" ""
+python3 - "$LD/directives.md" <<'PY'
+import sys; p = sys.argv[1]; open(p, "w").write(open(p).read().replace("allow-schema me/loader\n", ""))
+PY
 expect "session outside a lead project" "$(schema me/unknown db/migrations/1-a.ts)" ""
 rm "$TECH_LEAD_HOME/tech-lead/checks.json"
 

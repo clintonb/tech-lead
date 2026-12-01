@@ -43,7 +43,7 @@ fi
 # A base unit is what other units stack on, so it carries only the shared code they need (checks.json `basePaths`).
 STRAYS=$(run "git diff --name-only origin/$BASE...HEAD" | python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; print("\n".join(lead_lib.base_unit_strays(sys.argv[2], sys.argv[3], sys.argv[4], sys.stdin.read().split())))' "$HERE/../hooks" "$LEAD_DIR" "$BRANCH" "$GH_REPO")
 SCHEMA=$(run "git diff --name-only origin/$BASE...HEAD" | python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; print("\n".join(lead_lib.schema_outside_base(sys.argv[2], sys.argv[3], sys.argv[4], sys.stdin.read().split())))' "$HERE/../hooks" "$LEAD_DIR" "$BRANCH" "$GH_REPO")
-[[ -z "$SCHEMA" ]] || fail "$BRANCH changes the schema, but it isn't a base unit. Schema changes ship first, in a base unit on $DEFAULT, so this unit can branch from $DEFAULT once it merges. Ask the lead to move these:
+[[ -z "$SCHEMA" ]] || fail "$BRANCH changes the schema, but it isn't a base unit. Schema changes ship first, in a base unit on $DEFAULT, so this unit can branch from $DEFAULT once it merges. Ask the lead to move these, or ask the owner to type \`allow-schema $BRANCH\` if this unit must carry them:
 $SCHEMA"
 [[ -z "$STRAYS" ]] || fail "$BRANCH is a base unit that other units stack on, so it may only touch the shared code they need (basePaths in checks.json). Move these into their own unit:
 $STRAYS"

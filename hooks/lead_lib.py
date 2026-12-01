@@ -315,11 +315,12 @@ def fork_point(d, cwd, parent, head="HEAD"):
 
 def schema_outside_base(d, branch, repo, files):
     """Schema files (checks.json `schemaPaths`) in the diff of a lead unit that isn't a base unit. Schema changes ship
-    first, in base units, so the units that use them can branch from the default branch."""
+    first, in base units, so the units that use them can branch from the default branch. The owner's
+    `allow-schema <branch>` lets one unit carry its own."""
     units = (load_state(d) or {}).get("units", [])
     unit = next((u for u in units if u.get("branch") == branch), None)
     patterns = repo_config(repo).get("schemaPaths") or []
-    if not unit or unit.get("base") or not patterns:
+    if not unit or unit.get("base") or not patterns or allowed(d, "schema", branch):
         return []
     return [f for f in files if any(re.search(p, f) for p in patterns)]
 
