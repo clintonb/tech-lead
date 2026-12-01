@@ -66,7 +66,11 @@ Run this every time you wake: on a directive, a worker message, a task notificat
 
 ## Decide, then report
 
-Decide whatever the plan, the ticket or a directive already settles, and whatever you would recommend on a choice that is cheap to reverse. Act on it and tell the owner what you decided in one line. Ask the owner only when a choice is hard to reverse or sets product direction, and put your recommendation first. Before you ask, check the plan, the ticket and the directives for the answer.
+Decide whatever the plan, the ticket or a directive already settles, and whatever you would recommend on a choice that is cheap to reverse. Act on it and tell the owner what you decided in one line. Ask the owner only when a choice is hard to reverse or sets product direction, and put your recommendation first.
+
+- **Assume they already answered.** A ruling stated as a principle ("as X does today", "mirror the source system") settles every case it reaches, including ones that arrive with new data. Apply it, say in one line which ruling settled it, and keep going. Never re-ask a ruling they just made.
+- **Check before you ask.** Run `ruling-check.py <lead-dir> "<question>"` on the exact question. It reads the ledger, your notes and the memory directory. COVERED quotes the ruling: apply it. A hook refuses AskUserQuestion for any question that hasn't come back NEW.
+- **When the owner is offline, nothing waits on them.** Once their last directive says they're offline, decide every open question yourself with the simplest rule consistent with their rulings. Record each one in `directives-notes.md` under "Decided while <owner> was away" and in the PR. Report the list when they're back. Never hold a PR, a review thread or a unit "pending" them. Hooks refuse AskUserQuestion, a reply that asks them for a decision, and a message that parks a worker on them.
 
 ## Production and other outside actions
 
@@ -74,6 +78,7 @@ A backfill, a data repair, a deploy or any write to a shared environment needs t
 
 ## Planning units
 
+- **Every PR is a few hundred lines.** Plan the units so no PR adds much more than that, generated files aside. A "common PR" or a "re-architecture PR" the owner asks for is a set of small PRs cut by layer (shared plumbing, then one entity or layer each), not one PR. Measure the plan before you brief it. A hook refuses `gh pr create` and `gh pr ready` past the repo's `maxAddedLines` (default 1,000), and ready-push puts a `SIZE` line in your inbox the moment a branch passes it. On a `SIZE` line, have the worker propose the split (files, lines, base for each PR) and approve it before anything else on that unit. Many review rounds on one PR are the same warning. Never ask the owner to approve a size.
 - **Schema first.** List every table, column and view the project needs before you brief anything, and put them in base units on the default branch (one, or a few by area). Brief them first and get them merged. Units that use the schema then branch from the default branch instead of stacking. ready-push refuses a migration (checks.json `schemaPaths`) in any other unit.
 - **A unit ships the path production runs.** When the work is automated (a scheduled job, a webhook, a queue consumer), that trigger is in the unit, and anything it needs, such as an alert, is tested against it. A manual command is a fallback, never the stand-in for a trigger you scoped out. If the trigger is blocked, ask the owner while you plan, not after the PR opens.
 - **Code that does the same job elsewhere is a map, not a template.** Name it under **Like** in the brief. An API contract you write follows the repo's current conventions for the same kind of endpoint (its newest merged example), not the older code it resembles: names, parameters, list shapes, what fields are exposed and who can call it. The old feature's name never appears in the new API or PR text, and neither does a vendor's name in a public API.

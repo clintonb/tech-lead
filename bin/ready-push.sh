@@ -50,3 +50,12 @@ EXTRA=""
 (( $# == 0 )) || EXTRA=" $(printf '%q ' "$@")"
 run "git push -u origin HEAD$EXTRA"
 echo "ready-push: pushed $(run 'git rev-parse HEAD')" >&2
+
+# A push never waits on size, but an oversized PR can't be opened or marked ready, so the lead hears about it now rather than after review rounds.
+SIZE=$(run "git diff --numstat origin/$DEFAULT...HEAD" | python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib
+files = [(p, int(a)) for a, _, p in (l.split("\t", 2) for l in sys.stdin.read().splitlines()) if a.isdigit()]
+print(lead_lib.size_problem(sys.argv[2], sys.argv[4], sys.argv[3], files) or "")' "$HERE/../hooks" "$LEAD_DIR" "$BRANCH" "$GH_REPO")
+if [[ -n "$SIZE" ]]; then
+  echo "ready-push: SIZE: $BRANCH $SIZE. Send the lead your proposed split now." >&2
+  mkdir -p "$LEAD_DIR/inbox" && echo "SIZE $BRANCH: $SIZE." >> "$LEAD_DIR/inbox/lead.log"
+fi

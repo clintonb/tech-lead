@@ -457,3 +457,120 @@ def unstarted_problems(d):
         elif any(x.get("id") == on and x.get("status") == "merged" for x in units):
             out.append(f"- {u.get('id')}: held on unit {on}, which has merged")
     return out
+
+
+DEFAULT_GENERATED = [r"(^|/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Cargo\.lock|go\.sum|poetry\.lock)$", r"\.snap$"]
+DEFAULT_MAX_ADDED = 1000
+
+
+def size_limit(repo):
+    """(max added lines, generated-path patterns) for the repo. A max of 0 turns the size gate off."""
+    cfg = repo_config(repo)
+    return int(cfg.get("maxAddedLines", DEFAULT_MAX_ADDED)), DEFAULT_GENERATED + (cfg.get("generated") or [])
+
+
+def counted_additions(repo, files):
+    """Added lines over [(path, added)], leaving out generated files."""
+    _, generated = size_limit(repo)
+    return sum(n for path, n in files if not any(re.search(p, path) for p in generated))
+
+
+def local_additions(cwd, base):
+    out = subprocess.run(["git", "-C", cwd, "diff", "--numstat", f"origin/{base}...HEAD"], capture_output=True, text=True, timeout=30).stdout
+    files = []
+    for line in out.splitlines():
+        added, _, path = line.split("\t", 2)
+        if added.isdigit():
+            files.append((path, int(added)))
+    return files
+
+
+def pr_additions(repo, pr):
+    out = subprocess.run(["gh", "pr", "view", str(pr), "--repo", repo, "--json", "files,headRefName"], capture_output=True, text=True, timeout=60)
+    data = json.loads(out.stdout or "{}")
+    return data.get("headRefName") or "", [(f["path"], f.get("additions", 0)) for f in data.get("files", [])]
+
+
+def size_problem(d, repo, branch, files):
+    """Why this PR is too big to open or mark ready, or None. Only the owner can let one through, with `allow-size <branch>`."""
+    limit, _ = size_limit(repo)
+    added = counted_additions(repo, files)
+    if not limit or added <= limit or (branch and allowed(d, "size", branch)):
+        return None
+    return (f"it adds {added} lines (generated files excluded), over the {limit}-line limit. Split it by layer into PRs of a few hundred lines "
+            f"each, branched from the default branch wherever you can, and reuse the reviewed code. A common or base PR is several small PRs, "
+            f"not one big one. Never ask {owner()} to approve a size")
+
+
+OFFLINE = re.compile(r"\b(going|go|be|i'?m|am)\s+offline\b|\bgoing to (bed|sleep)\b|\bsigning off\b|\b(heading|logging) (out|off)\b|\bback (in the morning|tomorrow)\b|\bgood ?night\b", re.I)
+
+
+def offline_since(d):
+    """The header of the owner's last directive when it says they are offline, else None."""
+    entries = numbered_directives(d)
+    if not entries:
+        return None
+    n, header, text = entries[-1]
+    return f"D{n} ({header})" if OFFLINE.search(text) else None
+
+
+LEAD_STATE_PATH = re.compile(r"/leads/([^/\s'\"]+)/state\.json")
+STATE_REDIRECT = re.compile(r"(?:>|\btee\s+(?:-a\s+)?)\s*['\"]?[^\s'\"]*/leads/([^/\s'\"]+)/state\.json")
+STATE_SCRIPT_WRITE = re.compile(r"json\.dump|write_text|writeFileSync")
+
+
+def register_lead(payload):
+    """A main session that writes a lead's state.json is that project's lead, so it gets the ledger and the gates without `/lead`.
+    Returns the project name when this call registered it."""
+    sid = payload.get("session_id")
+    if not sid or bare(payload.get("agent_type")) or session_project(payload):
+        return None
+    tool, ti = payload.get("tool_name"), payload.get("tool_input") or {}
+    if tool in ("Write", "Edit", "MultiEdit"):
+        m = LEAD_STATE_PATH.search(str(pathlib.Path(ti.get("file_path", "")).expanduser()))
+    elif tool == "Bash":
+        cmd = ti.get("command", "")
+        m = STATE_REDIRECT.search(cmd) or (LEAD_STATE_PATH.search(cmd) if STATE_SCRIPT_WRITE.search(cmd) else None)
+    else:
+        m = None
+    if not m or m.group(1).startswith("."):
+        return None
+    SESSIONS.mkdir(parents=True, exist_ok=True)
+    (SESSIONS / sid).write_text(m.group(1))
+    return m.group(1)
+
+
+def repo_slug(cwd):
+    """owner/name of the checkout's origin remote, or ''."""
+    url = subprocess.run(["git", "-C", cwd or ".", "remote", "get-url", "origin"], capture_output=True, text=True, timeout=10).stdout.strip()
+    m = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$", url)
+    return m.group(1) if m else ""
+
+
+def current_branch(cwd):
+    return subprocess.run(["git", "-C", cwd or ".", "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, timeout=10).stdout.strip()
+
+
+ASKS_OWNER = re.compile(r"\b(I need your (call|decision|ok|okay|answer)|your call\b|needs? your (call|decision|ok|okay|answer|confirmation)|"
+                        r"when you'?re back,? I need|waiting on (you|your)\b|which (do you want|should I)|do you want me to|should I\b[^.?!]*\?|"
+                        r"(please )?confirm\b[^.?!]*\?)", re.I)
+
+
+def last_assistant_text(payload):
+    if payload.get("last_assistant_message"):
+        return payload["last_assistant_message"]
+    try:
+        lines = pathlib.Path(payload.get("transcript_path") or "").read_text().splitlines()[-200:]
+    except OSError:
+        return ""
+    for line in reversed(lines):
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        content = (row.get("message") or {}).get("content") if row.get("type") == "assistant" else None
+        if isinstance(content, list):
+            text = "\n".join(b.get("text", "") for b in content if b.get("type") == "text")
+            if text.strip():
+                return text
+    return ""

@@ -4,6 +4,7 @@
 Workers push only through ready-push.sh and open draft PRs against the repo's default branch. The lead never pushes or opens PRs,
 and writes files only under its lead directory or the session scratchpad.
 """
+import json
 import pathlib
 import re
 import shlex
@@ -21,9 +22,11 @@ DB_WRITE = re.compile(r"\b(psql|mysql|sqlite3|pgcli)\b[\s\S]*\b(insert|update|de
 REDIRECT = re.compile(r"(?:^|[^<>&0-9=-])(?:\d?>>?|\btee(?:\s+-a)?)\s*['\"]?([^\s'\";&|)]+)")
 DEV_WORK = re.compile(r"\b(typecheck|tsc|lint|check-format|prettier|format|jest|test|compile|git\s+(push|rebase|commit|merge|cherry-pick))\b")
 PARK_WHO = "|".join(re.escape(w) for w in {"me", "his", "her", "their", "the owner", lead_lib.owner().lower()})
-PARK = re.compile(rf"\b(you can stop|stop until|stop for now|hold (off|the push)|keep holding|wait (for|on|until) ({PARK_WHO})|until (you hear back|{PARK_WHO}))\b", re.I)
+OWNER_PARK = re.compile(rf"\b(wait (for|on|until) ({PARK_WHO})|until ({PARK_WHO})|pending ({PARK_WHO})|(for|on) ({PARK_WHO})'?s? (call|decision|answer|ok))\b", re.I)
+PARK = re.compile(rf"\b(you can stop|stop until|stop for now|hold (off|the push)|keep holding|wait (for|on|until) ({PARK_WHO})|until (you hear back|{PARK_WHO})|pending ({PARK_WHO})|(for|on) ({PARK_WHO})'?s? (call|decision|answer|ok))\b", re.I)
 THREAD_REPLY = re.compile(r"(say\.sh|/replies\b|resolveReviewThread)")
 TOP_LEVEL_COMMENT = re.compile(r"\bgh\s+pr\s+(comment|review)\b|\bgh\s+api\b.*\b(issues/\d+/comments|pulls/\d+/reviews)\b(?!\S*/).*\s(-f|-F|--field|--raw-field|--input)\s")
+PR_READY = re.compile(r"(?:^|[;&|(`]|\n|\$\()\s*gh\s+pr\s+ready\b")
 PR_RETITLE = re.compile(r"\bgh\s+pr\s+edit\b.*\s--(title|body|body-file)\b")
 
 
@@ -38,6 +41,11 @@ def arg(tokens, name):
 
 def main():
     payload = lead_lib.read_input()
+    project = lead_lib.register_lead(payload)
+    if project:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": (
+            f"This session writes the {project} lead's state, so it is now registered as that project's tech-lead. "
+            f"{lead_lib.owner()}'s prompts go to {lead_lib.LEADS / project}/directives.md and the lead gates apply. Load the tech-lead skill now if you haven't.")}}))
     role = lead_lib.role(payload)
     tool = payload.get("tool_name")
     if role == lead_lib.LEAD_AGENT and tool in ("Write", "Edit"):
@@ -57,6 +65,11 @@ def main():
 
     if TOP_LEVEL_COMMENT.search(cmd) and not (lead_lib.review_request() and lead_lib.review_request().lower() in cmd.lower()):
         return lead_lib.deny("Answer a review comment inside its thread (`gh api .../pulls/<n>/comments/<id>/replies`), then resolve that thread by ID. A top-level PR comment or review is only for the review request.")
+
+    if PR_READY.search(cmd):
+        problem = ready_size_problem(payload, cmd)
+        if problem:
+            return lead_lib.deny(f"Not ready: {problem}.")
 
     if role == lead_lib.LEAD_AGENT:
         if GIT_PUSH.search(cmd) or PR_CREATE.search(cmd) or "ready-push.sh" in cmd:
@@ -87,6 +100,15 @@ def main():
         base = arg(tokens, "--base") or arg(tokens, "-B") or default
         if "--draft" not in tokens and "-d" not in tokens:
             return lead_lib.deny("Open the PR as a draft (`--draft`).")
+        repo = arg(tokens, "--repo") or arg(tokens, "-R") or lead_lib.repo_slug(payload.get("cwd"))
+        try:
+            files = lead_lib.local_additions(payload.get("cwd") or ".", base)
+        except Exception:
+            files = []
+        head = arg(tokens, "--head") or arg(tokens, "-H") or lead_lib.current_branch(payload.get("cwd"))
+        problem = lead_lib.size_problem(lead_lib.lead_dir(payload), repo, head, files)
+        if problem:
+            return lead_lib.deny(f"Don't open this PR: {problem}. Tell the lead the split you propose (files, lines and base for each PR) before opening any.")
         if base != default:
             head = arg(tokens, "--head") or arg(tokens, "-H") or ""
             d = lead_lib.lead_dir(payload)
@@ -94,6 +116,24 @@ def main():
                 return lead_lib.deny(f"PRs target {default} unless the lead recorded this stack. Pass --head explicitly.")
             if not lead_lib.stack_allowed(d, head, base):
                 return lead_lib.deny(f"PRs target {default} unless the lead recorded this stack, and {lead_lib.stack_problem(d, head, base)}. Ask the lead.")
+
+
+def ready_size_problem(payload, cmd):
+    try:
+        tokens = shlex.split(cmd[PR_READY.search(cmd).start():].split("&&")[0])
+    except ValueError:
+        tokens = cmd.split()
+    if "--undo" in tokens:
+        return None
+    repo = arg(tokens, "--repo") or arg(tokens, "-R") or lead_lib.repo_slug(payload.get("cwd"))
+    ref = next((t for t in tokens[3:] if not t.startswith("-") and t not in (repo,)), None)
+    if ref is None:
+        ref = lead_lib.current_branch(payload.get("cwd"))
+    try:
+        branch, files = lead_lib.pr_additions(repo, ref)
+    except Exception:
+        return None
+    return lead_lib.size_problem(lead_lib.lead_dir(payload), repo, branch, files)
 
 
 def lead_may_write(path, cwd=None):
@@ -153,6 +193,11 @@ def park_gate(payload):
     if not isinstance(message, str) or not PARK.search(message):
         return
     d = lead_lib.lead_dir(payload)
+    away = lead_lib.offline_since(d)
+    if away and OWNER_PARK.search(message):
+        return lead_lib.deny(
+            f"{lead_lib.owner()} is offline ({away}), so nothing parked on them moves until they're back. Decide it with the simplest rule consistent "
+            f"with their rulings, record it in {d}/directives-notes.md under 'Decided while {lead_lib.owner()} was away', and send the worker the decision instead.")
     state = lead_lib.load_state(d) or {}
     for unit in state.get("units", []):
         if unit.get("owner") != tool_input.get("to") or unit.get("status") in (*lead_lib.HOLD, *lead_lib.DONE) or not unit.get("pr"):

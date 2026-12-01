@@ -188,6 +188,37 @@ if grep -q "SETUP NEEDED" <<<"$NOCFG"; then PASS=$((PASS+1)); echo "ok   unconfi
 OTHER=$(printf '%s' '{"hook_event_name":"SessionStart","source":"startup","agent_type":"tech-lead","cwd":"/tmp"}' | env -u CLAUDE_PLUGIN_OPTION_OWNER_NAME CLAUDE_CONFIG_DIR="$T/other-config" python3 "$H/lead-session.py")
 if ! grep -q "SETUP NEEDED" <<<"$OTHER" && grep -q "$LD" <<<"$OTHER"; then PASS=$((PASS+1)); echo "ok   another config dir finds the same lead and settings"; else FAILN=$((FAILN+1)); echo "FAIL config dir split: ${OTHER:0:300}"; fi
 
+# PR size: refused at create and ready, never at push, and only the owner's allow-size lets one through.
+sz() { python3 -c 'import sys, json; sys.path.insert(0, sys.argv[1]); import lead_lib; print(lead_lib.size_problem(sys.argv[2], "o/r", sys.argv[3], json.loads(sys.argv[4])) is not None)' "$H" "$LD" "$@"; }
+expect "PR over the size limit" "$(sz big '[["src/a.ts", 900], ["src/a.spec.ts", 400]]')" True
+expect "PR under the size limit" "$(sz small '[["src/a.ts", 600]]')" False
+expect "lockfile lines don't count" "$(sz lock '[["src/a.ts", 600], ["pnpm-lock.yaml", 5000]]')" False
+printf '\n### 2026-12-01 09:00 PST\nallow-size big\n' >> "$LD/directives.md"
+expect "owner's allow-size lets one through" "$(sz big '[["src/a.ts", 1300]]')" False
+mkdir -p "$TECH_LEAD_HOME/tech-lead"; printf '{"%s": {"maxAddedLines": 1}}' "$REPO" > "$TECH_LEAD_HOME/tech-lead/checks.json"
+check "marking an oversized PR ready" deny role-gate.py "$(pre tech-lead Bash "{\"command\":\"gh pr ready $MERGED --repo $REPO\"}")"
+check "undoing ready isn't size-gated" allow role-gate.py "$(pre tech-lead Bash "{\"command\":\"gh pr ready $MERGED --repo $REPO --undo\"}")"
+rm "$TECH_LEAD_HOME/tech-lead/checks.json"
+check "marking a small PR ready" allow role-gate.py "$(pre tech-lead Bash "{\"command\":\"gh pr ready $MERGED --repo $REPO\"}")"
+
+# Questions: never while the owner is offline, and only after ruling-check calls them NEW.
+ASK='{"questions":[{"question":"Should loyalty receipts record without a shopper?","header":"Loyalty","options":[{"label":"a","description":"a"},{"label":"b","description":"b"}],"multiSelect":false}]}'
+printf '\n### 2026-12-01 00:50 PST\nI am going offline. Existing PRs can be adapted.\n' >> "$LD/directives.md"
+check "lead asks while the owner is offline" deny lead-question-gate.py "$(pre tech-lead AskUserQuestion "$ASK")"
+check "lead's reply asks the offline owner to decide" block lead-inbox-gate.py '{"hook_event_name":"Stop","agent_type":"tech-lead","stop_hook_active":false,"cwd":"/tmp","last_assistant_message":"PR A is green.\n\nI need your call: record loyalty receipts now, or hold them?"}'
+check "lead parks a worker on the offline owner" deny role-gate.py "$(pre tech-lead SendMessage '{"to":"w-sales","message":"Keep the loyalty thread open pending Pat."}')"
+printf '\n### 2026-12-01 07:18 PST\nmorning\n' >> "$LD/directives.md"
+check "lead asks an unchecked question" deny lead-question-gate.py "$(pre tech-lead AskUserQuestion "$ASK")"
+python3 -c 'import sys, pathlib; sys.path.insert(0, sys.argv[1]); from importlib.machinery import SourceFileLoader as L; c = L("rc", sys.argv[2]).load_module(); c.MARKS.mkdir(parents=True, exist_ok=True); (c.MARKS / c.digest(sys.argv[3])).touch()' "$H" "$ROOT/bin/ruling-check.py" "Should loyalty receipts record without a shopper?"
+check "lead asks a question ruling-check called NEW" allow lead-question-gate.py "$(pre tech-lead AskUserQuestion "$ASK")"
+check "non-lead sessions ask freely" allow lead-question-gate.py "$(pre "" AskUserQuestion '{"questions":[{"question":"x?"}]}')"
+
+# A main session that writes a lead's state.json becomes that lead, so its prompts reach the ledger.
+check "unregistered session reads a lead's state" allow role-gate.py "$(pres "reg-sid" "" Bash "{\"command\":\"cat $TECH_LEAD_HOME/leads/solo/state.json\"}")"
+expect "reading doesn't register" "$([[ -f $TECH_LEAD_HOME/leads/.sessions/reg-sid ]] && echo yes || echo no)" no
+printf '%s' "$(pres "reg-sid" "" Write "{\"file_path\":\"$TECH_LEAD_HOME/leads/solo/state.json\"}")" | python3 "$H/role-gate.py" >/dev/null
+expect "writing a lead's state registers the session" "$(cat "$TECH_LEAD_HOME/leads/.sessions/reg-sid" 2>/dev/null)" solo
+
 python3 - "$LD/state.json" <<'PY'
 import json, sys
 p = sys.argv[1]; s = json.load(open(p)); s["closed"] = True; json.dump(s, open(p, "w"))

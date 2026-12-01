@@ -45,6 +45,14 @@ def main():
     # The lead just worked, so a watcher that paused for lack of work starts again.
     if (d / "state.json").exists():
         lead_lib.ensure_watcher(d)
+    away = lead_lib.offline_since(d)
+    asking = lead_lib.ASKS_OWNER.search(lead_lib.last_assistant_text(payload)) if away else None
+    if asking:
+        return print(json.dumps({"decision": "block", "reason": (
+            f"{lead_lib.owner()} is offline ({away}), and your reply asks them for a decision (\"{asking.group(0)}\"). Nobody will answer until they are back, "
+            f"so the work would sit all night. Decide it now with the simplest rule consistent with their rulings, record it in {d}/directives-notes.md under "
+            f"'Decided while {lead_lib.owner()} was away', send it to the worker, and rewrite the reply as a report of what you decided. "
+            "Never hold a PR or a review thread open waiting for them.")}))
     unanswered = [q for q in lead_lib.load_questions(d) if q["status"] == "open"]
     if unanswered:
         listing = "\n".join(f"- {q['id']}: {q['text']}" for q in unanswered)

@@ -8,6 +8,7 @@
     ],
     "PreToolUse": [
       { "matcher": "Agent", "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/lead-fanout-gate.py\"" }] },
+      { "matcher": "AskUserQuestion", "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/lead-question-gate.py\"" }] },
       { "matcher": "Bash|Write|Edit|SendMessage", "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/role-gate.py\"" }] },
       { "matcher": "Bash", "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/push-check-gate.py\"" }] },
       { "matcher": "Bash|^mcp__.*github__(create_pull_request|update_pull_request)$", "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/pr-prose-gate.py\"" }] },
