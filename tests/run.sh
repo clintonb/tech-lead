@@ -148,6 +148,9 @@ go" fresh)")"
 check "other subagent types unaffected" allow worker-stop-gate.py "$(stop Explore "$(mk "UNIT: red
 LEAD_DIR: $LD" ex)")"
 
+resumed() { python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; print(lead_lib.lead_dir({"session_id": "resumed-sid", "cwd": "/tmp/elsewhere"}).name)' "$H"; }
+resumed >/dev/null
+expect "a resumed --agent lead keeps its lead dir without LEAD_PROJECT" "$(env -u LEAD_PROJECT bash -c "$(declare -f resumed); H='$H' resumed")" "$LEAD_PROJECT"
 SID="harness-test-sid"; mkdir -p "$TECH_LEAD_HOME/leads/.sessions"; echo "$LEAD_PROJECT" > "$TECH_LEAD_HOME/leads/.sessions/$SID"
 pres() { python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","session_id":sys.argv[1],"agent_type":sys.argv[2] or None,"tool_name":sys.argv[3],"tool_input":json.loads(sys.argv[4]),"cwd":"/tmp"}))' "$@"; }
 check "/lead session edits repo code" deny role-gate.py "$(pres "$SID" "" Edit "$CODE")"

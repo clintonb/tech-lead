@@ -163,7 +163,12 @@ def role(payload):
 
 
 def lead_dir(payload=None):
-    project = os.environ.get("LEAD_PROJECT") or session_project(payload) or pathlib.Path((payload or {}).get("cwd") or os.getcwd()).name
+    env, sid = os.environ.get("LEAD_PROJECT"), (payload or {}).get("session_id")
+    # `claude --resume` drops LEAD_PROJECT, so remember it for the session.
+    if env and sid and session_project(payload) != env:
+        SESSIONS.mkdir(parents=True, exist_ok=True)
+        (SESSIONS / sid).write_text(env)
+    project = env or session_project(payload) or pathlib.Path((payload or {}).get("cwd") or os.getcwd()).name
     d = LEADS / project
     d.mkdir(parents=True, exist_ok=True)
     return d
