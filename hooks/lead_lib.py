@@ -492,14 +492,18 @@ def pr_additions(repo, pr):
 
 
 def size_problem(d, repo, branch, files):
-    """Why this PR is too big to open or mark ready, or None. Only the owner can let one through, with `allow-size <branch>`."""
+    """Why this PR is too big to open or mark ready, or None. The lead lets one through by recording the unit's `sizeReason` in
+    state.json, and the owner with `allow-size <branch>`."""
     limit, _ = size_limit(repo)
     added = counted_additions(repo, files)
     if not limit or added <= limit or (branch and allowed(d, "size", branch)):
         return None
-    return (f"it adds {added} lines (generated files excluded), over the {limit}-line limit. Split it by layer into PRs of a few hundred lines "
-            f"each, branched from the default branch wherever you can, and reuse the reviewed code. A common or base PR is several small PRs, "
-            f"not one big one. Never ask {owner()} to approve a size")
+    unit = next((u for u in (load_state(d) or {}).get("units", []) if branch and u.get("branch") == branch), None)
+    if unit and str(unit.get("sizeReason") or "").strip():
+        return None
+    return (f"it adds {added} lines (generated files excluded), over the {limit}-line limit. Either split it by layer into smaller PRs, branched "
+            f"from the default branch wherever you can, or, when a split would leave pieces nobody can review on their own (new work that only "
+            f"makes sense whole), have the lead record why as the unit's `sizeReason` in state.json. Never ask {owner()} to approve a size")
 
 
 OFFLINE = re.compile(r"\b(going|go|be|i'?m|am)\s+offline\b|\bgoing to (bed|sleep)\b|\bsigning off\b|\b(heading|logging) (out|off)\b|\bback (in the morning|tomorrow)\b|\bgood ?night\b", re.I)

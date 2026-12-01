@@ -194,6 +194,11 @@ expect "PR over the size limit" "$(sz big '[["src/a.ts", 900], ["src/a.spec.ts",
 expect "PR under the size limit" "$(sz small '[["src/a.ts", 600]]')" False
 expect "lockfile lines don't count" "$(sz lock '[["src/a.ts", 600], ["pnpm-lock.yaml", 5000]]')" False
 printf '\n### 2026-12-01 09:00 PST\nallow-size big\n' >> "$LD/directives.md"
+python3 - "$LD/state.json" <<'PY'
+import json, sys
+p = sys.argv[1]; s = json.load(open(p)); s["units"].append({"id": "whole", "branch": "whole", "status": "open", "sizeReason": "a new module that only reviews whole"}); json.dump(s, open(p, "w"))
+PY
+expect "lead's sizeReason lets one through" "$(sz whole '[["src/a.ts", 1300]]')" False
 expect "owner's allow-size lets one through" "$(sz big '[["src/a.ts", 1300]]')" False
 mkdir -p "$TECH_LEAD_HOME/tech-lead"; printf '{"%s": {"maxAddedLines": 1}}' "$REPO" > "$TECH_LEAD_HOME/tech-lead/checks.json"
 check "marking an oversized PR ready" deny role-gate.py "$(pre tech-lead Bash "{\"command\":\"gh pr ready $MERGED --repo $REPO\"}")"
