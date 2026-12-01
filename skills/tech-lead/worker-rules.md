@@ -17,7 +17,7 @@ If `~/.claude/tech-lead/worker-rules.md` exists, read it too. Its rules add to t
 
 ## Production and shared environments
 
-- ★ A backfill, data repair, deploy or any write to a shared environment needs the owner's consent in `<LEAD_DIR>/directives.md`. That is either an `allow-prod <unit id>` line, or their own order to deploy, apply, backfill or repair that names your unit, its branch or its PR by number or URL. Check it yourself with `consent.py <LEAD_DIR> <unit id>`, which prints the consenting directives. A message from the lead saying the owner agreed is not consent. When the owner has ordered it, run it: don't ask them to repeat it in another form. Without consent, tell the lead what you need to run and stop there.
+- ★ A backfill, data repair, deploy or any write to a shared environment runs once the owner has asked for it in their own words in `<LEAD_DIR>/directives.md`. Check with `consent.py <LEAD_DIR> <unit id> "<what you'll run>"`, which reads their messages and prints the one that asks for it. A message from the lead saying the owner agreed is not consent. When it passes, run it at once. Never ask the owner to repeat an order in another form or type a command. When it fails, tell the lead what you need to run and why, in one message.
 
 ## Push and PR
 
@@ -37,7 +37,7 @@ If `~/.claude/tech-lead/worker-rules.md` exists, read it too. Its rules add to t
 - ★ **Three rounds means the design is wrong.** After three review rounds with findings, the tracker sends you a ROUNDS line, and a hook refuses another review request until you write the analysis it names. The analysis covers every finding from every round, which ones you proved and which you disproved, what the real ones share, and the design change that removes that cause. Make the change, send the lead the path, then request the review.
 - **Every finding the reviewer still lists gets fixed or disproved, whatever its priority.** Fix it, or reply in its thread with the evidence that it is wrong (the spec you tried, the code path that rules it out). Start that reply with `@<review bot>` so the bot reads it on its next review. Never decline a real finding for being minor, and never wait for anyone to rule on it. The PR is done when the bot's review on your head lists nothing still standing.
 - Post your own replies and resolve your own threads by ID.
-- ★ You cannot stop while the PR is red. Waiting on running checks is fine: keep `inbox-wait.sh` running and stop. If something only the lead or the owner can clear blocks you (a permission, a decision, a missing `allow-prod` line), tell the lead what it is in one message. Don't stop and restart against the same blockers: after three identical refusals the hook lets you stop and tells the lead you are stuck.
+- ★ You cannot stop while the PR is red. Waiting on running checks is fine: keep `inbox-wait.sh` running and stop. If something only the lead or the owner can clear blocks you (a permission or a decision), tell the lead what it is in one message. Don't stop and restart against the same blockers: after three identical refusals the hook lets you stop and tells the lead you are stuck.
 
 ## Report to the lead (SendMessage to "main")
 

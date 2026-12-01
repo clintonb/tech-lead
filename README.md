@@ -35,12 +35,7 @@ claude --agent tech-lead:tech-lead
 
 Lead state and your personal files stay under `~/.claude/` whatever `CLAUDE_CONFIG_DIR` a session uses, so a lead resumed under another config dir finds the same directory and settings. Set `TECH_LEAD_HOME` to move them.
 
-The owner steers a lead with a few ledger keywords, typed as ordinary messages:
-
-- `retire D<n>` drops directive D<n>. The session-start message numbers the directives.
-- `allow-prod <unit>` lets that unit's worker run a backfill, data repair, deploy or other write to a shared environment. An owner's order to deploy, apply, backfill or repair that names the unit, its branch or its PR counts the same. Workers check with `bin/consent.py` and refuse a relayed consent.
-- `allow-stack <branch>` lets a branch target a base other than the default branch when state.json records no stack for it. A stack the lead records with `stackOn` and `stackReason` needs no keyword.
-- `allow-schema <branch>` lets a unit that isn't a base unit carry its own schema changes.
+The owner steers a lead in plain words. The lead records its own reasons for a stack, an oversized PR or schema changes outside a base unit in state.json (`stackReason`, `sizeReason`, `schemaReason`), and a worker runs a deploy, backfill or data repair once `bin/consent.py` finds the owner asked for it. One keyword remains: `retire D<n>` drops directive D<n>. The session-start message numbers the directives.
 
 Set `"closed": true` in `state.json` when the project is done. That stops the watcher and every gate.
 

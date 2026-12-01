@@ -199,9 +199,9 @@ def directive_entries(d):
 
 
 def prod_consent(d, unit_id):
-    """The owner's directives that consent to a shared-environment write for a unit: an `allow-prod <unit>` line, or a
-    deploy, apply, backfill or repair order that names the unit, its branch, or its PR by number or URL. Text the trainer
-    typed into a lead's terminal reaches the ledger too, so it is skipped."""
+    """The owner's directives that plainly order a shared-environment write for a unit: a deploy, apply, backfill or
+    repair order that names the unit, its branch, or its PR by number or URL. Text the trainer typed into a lead's
+    terminal reaches the ledger too, so it is skipped."""
     unit = next((u for u in (load_state(d) or {}).get("units", []) if u.get("id") == unit_id), {})
     names = [re.escape(unit_id)] + ([re.escape(unit["branch"])] if unit.get("branch") else [])
     if unit.get("pr"):
@@ -211,7 +211,7 @@ def prod_consent(d, unit_id):
     for heading, text in directive_entries(d):
         if TRAINER_TEXT.search(text):
             continue
-        if re.search(rf"(?im)^\s*allow-prod\s+{re.escape(unit_id)}\s*$", text) or (PROD_VERB.search(text) and named.search(text)):
+        if PROD_VERB.search(text) and named.search(text):
             found.append((heading, text))
     return found
 
@@ -275,15 +275,9 @@ def capture_plan_feedback(d, transcript_path):
     mark.write_text(f"{transcript_path} {seen + end}")
 
 
-def allowed(d, kind, branch):
-    """True when the owner wrote `allow-<kind> <branch>` in a directive. Only human prompts reach the ledger."""
-    return re.search(rf"(?im)^.*\ballow-{kind}\s+{re.escape(branch)}\b", directives(d)) is not None
-
-
 def stack_allowed(d, branch, base=None):
-    """True when the owner wrote `allow-stack <branch>`, or the lead recorded the stack in state.json with stackOn and
-    stackReason on another live unit."""
-    return allowed(d, "stack", branch) or stack_problem(d, branch, base) is None
+    """True when the lead recorded the stack in state.json with stackOn and stackReason on another live unit."""
+    return stack_problem(d, branch, base) is None
 
 
 def stack_problem(d, branch, base=None):
@@ -343,12 +337,12 @@ def fork_point(d, cwd, parent, head="HEAD"):
 
 def schema_outside_base(d, branch, repo, files):
     """Schema files (checks.json `schemaPaths`) in the diff of a lead unit that isn't a base unit. Schema changes ship
-    first, in base units, so the units that use them can branch from the default branch. The owner's
-    `allow-schema <branch>` lets one unit carry its own."""
+    first, in base units, so the units that use them can branch from the default branch. The lead lets one unit carry
+    its own by recording why as the unit's `schemaReason`."""
     units = (load_state(d) or {}).get("units", [])
     unit = next((u for u in units if u.get("branch") == branch), None)
     patterns = repo_config(repo).get("schemaPaths") or []
-    if not unit or unit.get("base") or not patterns or allowed(d, "schema", branch):
+    if not unit or unit.get("base") or not patterns or str(unit.get("schemaReason") or "").strip():
         return []
     return [f for f in files if any(re.search(p, f) for p in patterns)]
 
@@ -612,10 +606,10 @@ def pr_additions(repo, pr):
 
 def size_problem(d, repo, branch, files):
     """Why this PR is too big to open or mark ready, or None. The lead lets one through by recording the unit's `sizeReason` in
-    state.json, and the owner with `allow-size <branch>`."""
+    state.json."""
     limit, _ = size_limit(repo)
     added = counted_additions(repo, files)
-    if not limit or added <= limit or (branch and allowed(d, "size", branch)):
+    if not limit or added <= limit:
         return None
     unit = next((u for u in (load_state(d) or {}).get("units", []) if branch and u.get("branch") == branch), None)
     if unit and str(unit.get("sizeReason") or "").strip():

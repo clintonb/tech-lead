@@ -1,20 +1,47 @@
 #!/usr/bin/env python3
 """Show the owner's consent for a unit's backfill, data repair, deploy or other write to a shared environment.
 
-Usage: consent.py <lead-dir> <unit id>
-Prints each consenting directive and exits 0, or exits 1 when there is none.
+Usage: consent.py <lead-dir> <unit id> ["<what you are about to run>"]
+Prints the consenting directives and exits 0, or exits 1 when the owner hasn't asked for it, 2 when the judge didn't run.
+An order that names the unit or its PR passes at once. Otherwise a judge reads the owner's directives and decides whether
+they ask for this write, the way a teammate who heard them would.
 """
+import os
 import pathlib
+import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "hooks"))
 import lead_lib  # noqa: E402
 
-if len(sys.argv) != 3:
+if len(sys.argv) not in (3, 4):
     sys.exit(__doc__)
-found = lead_lib.prod_consent(sys.argv[1], sys.argv[2])
-for heading, text in found:
-    print(f"{heading}\n{text}\n")
-if not found:
-    print(f"No consent for {sys.argv[2]}: no allow-prod line, and no deploy, apply, backfill or repair order naming the unit, its branch or its PR.", file=sys.stderr)
-sys.exit(0 if found else 1)
+d, unit_id = sys.argv[1], sys.argv[2]
+action = sys.argv[3] if len(sys.argv) == 4 else "deploy it or run its write to a shared environment"
+found = lead_lib.prod_consent(d, unit_id)
+if found:
+    for heading, text in found:
+        print(f"{heading}\n{text}\n")
+    sys.exit(0)
+
+if os.environ.get("TECH_LEAD_CONSENT_JUDGE") == "off":
+    print(f"No order names {unit_id} or its PR, and the judge is off.", file=sys.stderr)
+    sys.exit(1)
+unit = next((u for u in (lead_lib.load_state(d) or {}).get("units", []) if u.get("id") == unit_id), {})
+entries = [(h, t) for h, t in lead_lib.directive_entries(d) if not lead_lib.TRAINER_TEXT.search(t)][-80:]
+ledger = "\n\n".join(f"{h}\n{t}" for h, t in entries)
+prompt = (
+    f"You decide whether {lead_lib.owner()} has asked for a write to a shared environment. Below are their own messages to a tech lead, "
+    f"oldest first. Unit: {unit_id}" + (f", branch {unit['branch']}" if unit.get("branch") else "") + (f", PR #{unit['pr']}" if unit.get("pr") else "")
+    + (f", titled {unit['title']!r}" if unit.get("title") else "") + f".\nAbout to run: {action}\n\n"
+    "Answer APPROVED when a teammate who read these messages would know the owner wants this run now: they ordered it, asked for the result, "
+    "or approved the plan that includes it, even without naming the unit. Answer NOT APPROVED when they didn't ask, said to wait, or a later "
+    "message withdrew it. First line: APPROVED or NOT APPROVED. Then quote the message that decides it, with its heading.\n\n" + ledger
+)
+out = subprocess.run(["claude", "-p", "--model", "sonnet", prompt], capture_output=True, text=True, timeout=600)
+verdict = out.stdout.strip()
+if out.returncode or not verdict:
+    print(f"consent: the judge did not run ({out.stderr.strip()[:300]})", file=sys.stderr)
+    sys.exit(2)
+print(verdict)
+sys.exit(0 if verdict.splitlines()[0].strip().upper() == "APPROVED" else 1)
