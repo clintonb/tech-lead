@@ -41,4 +41,5 @@ export const expandHome = (p) => p.replace(/^~(?=\/|$)/, homedir());
 // CI check names belong to the user's repos, so their copy replaces the plugin's empty default outright.
 const personal = join(DATA, 'checks.json');
 const CHECKS = readJson(existsSync(personal) ? personal : join(dirname(fileURLToPath(import.meta.url)), 'checks.json'));
-export const checksFor = (repo) => CHECKS[repo] ?? CHECKS.default ?? { ignore: [], test: [] };
+// A repo's entry overrides the default entry key by key, so it names only what differs.
+export const checksFor = (repo) => ({ ignore: [], test: [], ...CHECKS.default, ...CHECKS[repo] });

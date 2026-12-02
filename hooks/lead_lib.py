@@ -365,13 +365,13 @@ def schema_outside_base(d, branch, repo, files):
 
 
 def repo_config(repo):
-    """The repo's entry in checks.json, the user's copy when there is one."""
+    """The repo's entry in checks.json over the default entry, key by key, from the user's copy when there is one."""
     personal = DATA / "checks.json"
     try:
         cfg = json.loads((personal if personal.exists() else TRACKER / "checks.json").read_text())
     except (OSError, ValueError):
         return {}
-    return cfg.get(repo) or cfg.get("default") or {}
+    return {**cfg.get("default", {}), **cfg.get(repo, {})}
 
 
 def base_unit_strays(d, branch, repo, files):
