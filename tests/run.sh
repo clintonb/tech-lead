@@ -103,6 +103,19 @@ Branch from origin/me/other-feature")")"
 check "new unit while an orphan exists" deny lead-fanout-gate.py "$(pre tech-lead Agent "$(spawn tech-lead:pr-worker "UNIT: fresh
 LEAD_DIR: $LD
 Branch from the default branch")")"
+cp "$LD/state.json" "$T/state.bak"
+python3 - "$LD/state.json" <<'PY'
+import json, sys
+p = sys.argv[1]; s = json.load(open(p))
+next(u for u in s["units"] if u["id"] == "red")["branch"] = "me/red"
+s["units"].append({"id": "on-red", "branch": "me/on-red", "stackOn": "me/red", "stackReason": "Uses red's loader."})
+json.dump(s, open(p, "w"))
+PY
+OUT=$(pre tech-lead Agent "$(spawn tech-lead:pr-worker "UNIT: on-red
+LEAD_DIR: $LD
+Build on red")" | python3 "$H/lead-fanout-gate.py" 2>/dev/null)
+expect "new unit stacked on a PR still in review" "$(grep -c 'still in review' <<<"$OUT")" 1
+cp "$T/state.bak" "$LD/state.json"
 for W in pr-worker tech-lead:pr-worker; do
   check "re-owning the orphan as $W" allow lead-fanout-gate.py "$(pre tech-lead Agent "$(spawn $W "UNIT: red
 LEAD_DIR: $LD
@@ -350,7 +363,7 @@ QW=$(mk "$(printf 'UNIT: red\nLEAD_DIR: %s' "$LD")" quality-worker)
 skill() { python3 -c 'import json,sys; print(json.dumps({"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Skill","input":{"skill":sys.argv[1]}}]}}))' "$1" >> "$QW"; }
 ask_review() {
   printf '%s' "$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","agent_type":"tech-lead:pr-worker","tool_name":"Bash","tool_input":{"command":"gh pr comment 4242 --body \"@rb review\""},"agent_transcript_path":sys.argv[1],"cwd":"/tmp"}))' "$QW")" \
-    | CLAUDE_PLUGIN_OPTION_REVIEW_BOT=rb CLAUDE_PLUGIN_OPTION_REVIEW_REQUEST="@rb review" TECH_LEAD_TEST_PR_STATE="{\"reviewRounds\":$1}" python3 "$H/role-gate.py" 2>/dev/null
+    | CLAUDE_PLUGIN_OPTION_REVIEW_BOT=rb CLAUDE_PLUGIN_OPTION_REVIEW_REQUEST="@rb review" TECH_LEAD_TEST_PR_STATE="{\"reviewRounds\":$1,\"additions\":${2:-100}}" python3 "$H/role-gate.py" 2>/dev/null
 }
 verdict() { grep -q '"permissionDecision": "deny"' <<<"$1" && echo deny || echo allow; }
 expect "first review request without the cleanup skill" "$(verdict "$(ask_review 0)")" deny
@@ -369,6 +382,16 @@ QW=$(mk "$(printf 'UNIT: red\nLEAD_DIR: %s' "$LD")" quality-replacement)
 head -c 400 /dev/zero | tr "\0" x > "$LD/rounds/4242-6.md"
 expect "a replacement worker inherits the credit" "$(verdict "$(ask_review 6)")" allow
 expect "round 3 without the analysis still denied" "$(verdict "$(ask_review 3)")" deny
+expect "a PR that tripled since its first review request" "$(verdict "$(ask_review 6 450)")" deny
+expect "a PR that grew a little" "$(verdict "$(ask_review 6 350)")" allow
+python3 - "$LD/state.json" <<'PY'
+import json, sys
+p = sys.argv[1]; s = json.load(open(p))
+for u in s["units"]:
+    if u["id"] == "red": u["growthReason"] = "The owner asked for the rewrite."
+json.dump(s, open(p, "w"))
+PY
+expect "the lead's growthReason lets a grown PR through" "$(verdict "$(ask_review 6 450)")" allow
 # Reviews and failed checks reach an inbox from the event log alone, with no GitHub call.
 RD="$T/route"; mkdir -p "$RD"
 echo '{"repo":"o/r","units":[{"id":"u","pr":7,"owner":"w-gone"},{"id":"m","pr":8,"owner":"w","status":"merged"}]}' > "$RD/state.json"

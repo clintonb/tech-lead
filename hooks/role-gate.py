@@ -153,6 +153,8 @@ ROUNDS_LIMIT = 3  # keep equal to ROUNDS_LIMIT in build.mjs
 MIN_ANALYSIS_BYTES = 300
 # The deep review runs at round 2 and every third round after, so it finds the holes before rounds pile up.
 DEEP_REVIEW_FIRST, DEEP_REVIEW_EVERY = 2, 3
+# A PR that grows past both limits since its first review request is taking on findings outside its brief.
+GROWTH_FACTOR, GROWTH_MIN_LINES = 2, 300
 
 
 def skill_gate(d, number, transcript, rounds):
@@ -216,6 +218,10 @@ def rounds_gate(payload, cmd):
     if why:
         lead_lib.deny(why)
         return True
+    why = growth_gate(d, number, unit, pr.get("additions") or 0)
+    if why:
+        lead_lib.deny(why)
+        return True
     if rounds < ROUNDS_LIMIT:
         return
     note = pathlib.Path(d) / "rounds" / f"{number}-{rounds}.md"
@@ -224,11 +230,29 @@ def rounds_gate(payload, cmd):
     lead_lib.deny(
         f"#{number} has had {rounds} review rounds with findings, so another round of one-at-a-time fixes won't converge. "
         f"Before requesting review {rounds + 1}, write {note}: every finding from every round, which ones you proved real "
-        "(a failing spec, or the exact code path and inputs) and which you declined with evidence, what the real ones have in common, "
-        "and the design change that removes that cause instead of guarding each case. Make that change, send the lead the file's path, "
+        "(a failing spec, or the exact code path and inputs) and which you declined with evidence, how many live records each one "
+        "affects (a count from production, not a reading of the code), what the real ones have in common, "
+        "and the design change that removes that cause instead of guarding each case. A finding no live record hits, and that the "
+        "reviewer won't drop, goes to the lead as a follow-up unit, not into this PR. Make that change, send the lead the file's path, "
         "then request the review."
     )
     return True
+
+
+def growth_gate(d, number, unit, additions):
+    """Why a review request is refused because the PR has grown far past its size at the first request, or None."""
+    mark = pathlib.Path(d) / "quality" / f"{number}-size"
+    if not mark.exists():
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.write_text(str(additions))
+        return None
+    first = int(mark.read_text().strip() or 0)
+    if additions <= max(first * GROWTH_FACTOR, first + GROWTH_MIN_LINES) or str(unit.get("growthReason") or "").strip():
+        return None
+    return (f"#{number} has grown from {first} to {additions} added lines since its first review request. Review findings are "
+            "pulling work into it that its brief didn't ask for. Send the lead the findings that grew it, with how many live records "
+            "each one affects. The lead moves them into a follow-up unit, or records the unit's `growthReason` in state.json, before "
+            "you request another review.")
 
 
 def park_gate(payload):

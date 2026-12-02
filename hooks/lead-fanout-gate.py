@@ -57,6 +57,13 @@ def main():
     except Exception as e:
         print(f"lead-fanout-gate: tracker failed ({e}); allowing spawn", file=sys.stderr)
         return
+    parent = next((u for u in state.get("units", []) if unit.get("stackOn") and u.get("branch") == unit["stackOn"]), None)
+    under_review = next((p for p in view.get("inProgress", []) if parent and p.get("number") == parent.get("pr") and p.get("state") == "red"), None)
+    if not unit.get("pr") and under_review:
+        return lead_lib.deny(
+            f"Unit `{unit_id}` stacks on #{under_review['number']}, which is still in review and red. Work on top of it chases code that "
+            f"keeps changing, and the reviewer raises the same gaps on both PRs. Set `{unit_id}` to `blocked` with `blockedOn` "
+            f"#{under_review['number']} until it turns yellow, or fold the work into #{under_review['number']}'s unit.")
     orphans = [o for o in view["orphans"] if o.get("number") != unit.get("pr")]
     if orphans:
         listing = "\n".join(f"- #{o['number']} owner {o.get('owner') or 'none'}: {'; '.join(o['actions'])}" for o in orphans)
