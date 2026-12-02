@@ -34,6 +34,8 @@ OPTIONS = {
     "repos_dir": "~/workspace",
     "memory_dir": "",
     "lab_cli": "",
+    "cleanup_skill": "pstack:deslop",
+    "deep_review_skill": "pstack:thermos",
 }
 
 
@@ -90,7 +92,8 @@ def review_request():
 def settings_text():
     bot = option("review_bot").strip()
     return (f"Owner: {owner()}. Review bot: {bot or 'none'}. Review request comment: "
-            f"{('`' + review_request() + '`') if review_request() else 'none'}.")
+            f"{('`' + review_request() + '`') if review_request() else 'none'}. Cleanup skill: {option('cleanup_skill').strip() or 'none'}. "
+            f"Deep review skill: {option('deep_review_skill').strip() or 'none'}.")
 
 
 def node():
@@ -360,6 +363,8 @@ def find_unit(state, unit_id):
 
 
 def pr_state(repo, ref):
+    if os.environ.get("TECH_LEAD_TEST_PR_STATE"):
+        return json.loads(os.environ["TECH_LEAD_TEST_PR_STATE"])
     out = subprocess.run(
         [node(), str(TRACKER / "pr-state.mjs"), "--repo", repo, str(ref)],
         capture_output=True, text=True, timeout=60,
@@ -517,6 +522,26 @@ def declared_checks(repo):
         if "lint:strict:changed" in scripts or "check" in scripts:
             return True
     return any(os.access(r / "scripts" / n, os.X_OK) for n in ("check", "lint"))
+
+
+def skills_run(transcript_path, skill):
+    """How many times the transcript invoked `skill` with the Skill tool. A bare name matches any plugin's skill of that name."""
+    want = skill.split(":")[-1]
+    n = 0
+    try:
+        with open(transcript_path) as f:
+            for line in f:
+                if '"Skill"' not in line:
+                    continue
+                row = json.loads(line)
+                for c in (row.get("message") or {}).get("content") or []:
+                    if isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") == "Skill":
+                        name = str((c.get("input") or {}).get("skill", ""))
+                        if name == skill or name.split(":")[-1] == want:
+                            n += 1
+    except (OSError, ValueError):
+        pass
+    return n
 
 
 def own_transcript(payload):

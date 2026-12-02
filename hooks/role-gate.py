@@ -148,14 +148,52 @@ def lead_may_write(path, cwd=None):
 
 ROUNDS_LIMIT = 3  # keep equal to ROUNDS_LIMIT in build.mjs
 MIN_ANALYSIS_BYTES = 300
+# The deep review runs at round 2 and every third round after, so it finds the holes before rounds pile up.
+DEEP_REVIEW_FIRST, DEEP_REVIEW_EVERY = 2, 3
+
+
+def skill_gate(d, number, transcript, rounds):
+    """Why the worker must run a skill before this review request, or None. Credit lives in <d>/quality so a replacement
+    worker inherits it, and each deep review run counts toward one checkpoint only."""
+    q = pathlib.Path(d) / "quality"
+    cleanup = lead_lib.option("cleanup_skill").strip()
+    mark = q / f"{number}-cleanup"
+    if cleanup and not mark.exists():
+        if not lead_lib.skills_run(transcript, cleanup):
+            return (f"Before the first review of #{number}, run the `{cleanup}` skill on the branch's whole diff and commit what it fixes. "
+                    "A reviewer's round is the expensive way to find slop.")
+        q.mkdir(parents=True, exist_ok=True)
+        mark.write_text(transcript)
+    deep = lead_lib.option("deep_review_skill").strip()
+    if not deep or rounds < DEEP_REVIEW_FIRST:
+        return None
+    checkpoint = DEEP_REVIEW_FIRST + DEEP_REVIEW_EVERY * ((rounds - DEEP_REVIEW_FIRST) // DEEP_REVIEW_EVERY)
+    mark = q / f"{number}-deep-{checkpoint}"
+    if mark.exists():
+        return None
+    credited = 0
+    for m in q.glob(f"{number}-deep-*"):
+        path, _, count = m.read_text().rpartition(":")
+        if path == transcript and count.isdigit():
+            credited = max(credited, int(count))
+    runs = lead_lib.skills_run(transcript, deep)
+    if runs <= credited:
+        return (f"#{number} has had {rounds} review rounds with findings. Before requesting another, run the `{deep}` skill on the branch's "
+                "whole diff, prove or disprove each finding, and fix every confirmed one in one commit. It finds the remaining holes at once "
+                "instead of one per round.")
+    q.mkdir(parents=True, exist_ok=True)
+    mark.write_text(f"{transcript}:{runs}")
+    return None
 
 
 def rounds_gate(payload, cmd):
-    """True when it denied: past ROUNDS_LIMIT review rounds with findings, a worker asks for another review only after writing its analysis."""
+    """True when it denied a review request: the cleanup skill hasn't run before the first review, the deep review skill hasn't
+    run at its checkpoint, or the PR is past ROUNDS_LIMIT rounds with findings and the worker hasn't written its analysis."""
     request = lead_lib.review_request()
     if not request or request.lower() not in cmd.lower() or not re.search(r"\bgh\s+(pr\s+comment|api)\b", cmd):
         return
-    unit_id, d = lead_lib.brief_unit(lead_lib.first_user_text(lead_lib.own_transcript(payload)))
+    transcript = lead_lib.own_transcript(payload)
+    unit_id, d = lead_lib.brief_unit(lead_lib.first_user_text(transcript))
     if not d:
         return
     state = lead_lib.load_state(d) or {}
@@ -171,6 +209,10 @@ def rounds_gate(payload, cmd):
     except Exception:
         return
     rounds = pr.get("reviewRounds", 0)
+    why = skill_gate(d, number, transcript, rounds)
+    if why:
+        lead_lib.deny(why)
+        return True
     if rounds < ROUNDS_LIMIT:
         return
     note = pathlib.Path(d) / "rounds" / f"{number}-{rounds}.md"

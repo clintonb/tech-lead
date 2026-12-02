@@ -308,4 +308,28 @@ compact pull_request_review "$REVIEW" >> "$EV/events.jsonl"
 wait
 expect "pr-wait wakes on its PR's review and skips another PR's" "$(cat "$T/wait.rc") $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["pr"])' "$T/wait.out")" "0 7"
 expect "pr-wait times out without a match" "$(node "$ROOT/tracker/pr-wait.mjs" o/r 7 --kind check --timeout 1 >/dev/null 2>&1; echo $?)" 3
+# The review request needs the cleanup skill before round 1, the deep review skill at round 2 and every third round after.
+QW=$(mk "$(printf 'UNIT: red\nLEAD_DIR: %s' "$LD")" quality-worker)
+skill() { python3 -c 'import json,sys; print(json.dumps({"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Skill","input":{"skill":sys.argv[1]}}]}}))' "$1" >> "$QW"; }
+ask_review() {
+  printf '%s' "$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","agent_type":"tech-lead:pr-worker","tool_name":"Bash","tool_input":{"command":"gh pr comment 4242 --body \"@rb review\""},"agent_transcript_path":sys.argv[1],"cwd":"/tmp"}))' "$QW")" \
+    | CLAUDE_PLUGIN_OPTION_REVIEW_BOT=rb CLAUDE_PLUGIN_OPTION_REVIEW_REQUEST="@rb review" TECH_LEAD_TEST_PR_STATE="{\"reviewRounds\":$1}" python3 "$H/role-gate.py" 2>/dev/null
+}
+verdict() { grep -q '"permissionDecision": "deny"' <<<"$1" && echo deny || echo allow; }
+expect "first review request without the cleanup skill" "$(verdict "$(ask_review 0)")" deny
+skill pstack:deslop
+expect "first review request after the cleanup skill" "$(verdict "$(ask_review 0)")" allow
+expect "round 2 without the deep review skill" "$(verdict "$(ask_review 2)")" deny
+skill thermos
+expect "round 2 after the deep review skill" "$(verdict "$(ask_review 2)")" allow
+mkdir -p "$LD/rounds"; head -c 400 /dev/zero | tr '\0' x > "$LD/rounds/4242-4.md"
+expect "round 4 rides on the round 2 deep review" "$(verdict "$(ask_review 4)")" allow
+head -c 400 /dev/zero | tr '\0' x > "$LD/rounds/4242-5.md"
+expect "round 5 needs a new deep review run" "$(verdict "$(ask_review 5)")" deny
+skill pstack:thermos
+expect "round 5 after a second deep review run" "$(verdict "$(ask_review 5)")" allow
+QW=$(mk "$(printf 'UNIT: red\nLEAD_DIR: %s' "$LD")" quality-replacement)
+head -c 400 /dev/zero | tr "\0" x > "$LD/rounds/4242-6.md"
+expect "a replacement worker inherits the credit" "$(verdict "$(ask_review 6)")" allow
+expect "round 3 without the analysis still denied" "$(verdict "$(ask_review 3)")" deny
 echo "---- $PASS passed, $FAILN failed"; exit $FAILN

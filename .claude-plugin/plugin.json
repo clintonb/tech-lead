@@ -64,6 +64,18 @@
       "title": "Lab CLI",
       "description": "Command for remote lab machines (e.g. coder). Agents may use it for lab runs only, never for builds, tests or pushes. Leave blank if you have none.",
       "default": ""
+    },
+    "cleanup_skill": {
+      "type": "string",
+      "title": "Cleanup skill",
+      "description": "Skill a worker runs on its whole diff before requesting the first review. Leave blank to skip.",
+      "default": "pstack:deslop"
+    },
+    "deep_review_skill": {
+      "type": "string",
+      "title": "Deep review skill",
+      "description": "Skill a worker runs on its whole diff after the second review round with findings, and every third round after. Leave blank to skip.",
+      "default": "pstack:thermos"
     }
   }
 }
