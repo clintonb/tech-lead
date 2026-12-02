@@ -92,14 +92,14 @@ Decide each unit's base before you brief it:
 
 Record every stack before the brief goes out: set `stackOn` to the parent unit's branch and `stackReason` to one sentence on what the unit uses from it. That record is the whole approval. Never ask the owner to allow a stack.
 
-**Keep every stack rebased.** Each stacked PR holds only its own commits on top of its parent's current head, so its diff shows only its own work and the tracker can show what builds on what.
-- ready-push refuses a stacked branch that doesn't contain its parent's current head, and prints the `git rebase --onto` command that moves only the unit's own commits.
-- When a parent is force-pushed or squash-merged, the watcher replays each child's own commits onto the new base, parents first, and force-pushes it. A parent that only gained commits leaves its children alone, because their diffs stay clean and every push costs CI.
-- A PR in a GitHub stack (the tracker shows its stack) or with auto-merge on belongs to GitHub. GitHub rebases each stacked PR itself when the PR below it merges, and any push cancels a queued merge. Push to one only to fix a conflict, a failing check or a review finding, never to tidy its base or its diff after a parent merges. Record its `stackOn` as the open PR below it in that stack.
-- A restack that conflicts, or a PR based on a branch with no open PR (a dropped or closed parent), turns red with the command to run. Route it to the owning worker like any other blocker.
-- When you split a PR, close the old one, move each child onto its new parent in the same pass, and clear `stackOn` once its parent merges.
+**Leave stacks alone.** Every rebase force-pushes, reruns CI and costs money, so a stacked PR is never rebased to tidy it.
+- Fixes land as new commits on the branch. Never rebase a stacked PR onto its parent, restack children after a parent changes, or recreate a stack.
+- GitHub rebases each stacked PR itself when the PR below it merges. A PR in a GitHub stack or with auto-merge on belongs to GitHub: push to it only to fix a failing check or a review finding.
+- Rebase a PR only when it conflicts with its base and can't merge, and resolve by rebasing, never a merge commit. The watcher does this for PRs that aren't stacked.
+- A PR based on a branch with no open PR (a dropped or closed parent) turns red. Route it to the owning worker like any other blocker.
+- When you split a PR, close the old one, and clear `stackOn` once its parent merges.
 
-A gate that refuses one action refuses only that action. Read its message, take the route it leaves open, and keep existing PRs rebased meanwhile.
+A gate that refuses one action refuses only that action. Read its message and take the route it leaves open.
 
 ## Answering the owner
 

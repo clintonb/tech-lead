@@ -10,7 +10,7 @@ import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSyn
 import { basename, join, resolve } from 'node:path';
 import { classify, fetchPrs, isRateLimited, labelOfKey, prKey, prLabel, unitRepo } from './pr-state.mjs';
 import { liveOwners } from './owners.mjs';
-import { rebaseConflicting, restackStale } from './rebase.mjs';
+import { rebaseConflicting } from './rebase.mjs';
 import { option, ownerName } from './config.mjs';
 import { EVENTS, forwardedRepos } from './events.mjs';
 
@@ -89,10 +89,6 @@ export function collect(dir) {
       c.actions = c.actions.map((a) => (a === conflict ? `${conflict}, auto-rebase failed in ${rb.files.join(', ')}` : a));
     } else if (rb?.result === 'no-checkout' && rb.head === c.head) {
       c.actions = c.actions.map((a) => (a === conflict ? `${conflict}, no local checkout of ${c.repo} to auto-rebase: rebase it by hand` : a));
-    }
-    if (rb?.result === 'restack-conflict' && rb.head === c.head) {
-      c.state = 'red';
-      c.actions.push(`still holds the old commits of ${rb.onto === unit?.stackOn ? 'its parent' : 'its merged parent'} ${unit?.stackOn ?? ''}, and auto-restack conflicts${rb.files.length ? ` in ${rb.files.join(', ')}` : ''}: git rebase --onto origin/${rb.onto} ${rb.fork} ${c.branch}`);
     }
     if (unit?.labBlocksReview && !unit.lab && (c.state === 'yellow' || c.state === 'green')) {
       c.state = 'waiting';
@@ -231,7 +227,6 @@ function watch(dir) {
       notify(dir, view);
       const prs = [...view.inProgress, ...view.awaiting, ...view.autoMerging];
       try { rebaseConflicting(dir, { prs }); } catch (e) { log(`rebase failed: ${e.message.split('\n')[0]}`); }
-      try { restackStale(dir, { prs }); } catch (e) { log(`restack failed: ${e.message.split('\n')[0]}`); }
       const sig = JSON.stringify(prs.map((p) => [p.key, p.state, p.head, p.actions, p.waits, p.ownerLive]).sort());
       quiet = sig === lastSig ? quiet + 1 : 0;
       lastSig = sig;

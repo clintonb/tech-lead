@@ -303,39 +303,6 @@ def recorded_base(d, branch):
     return (unit or {}).get("stackOn") or None
 
 
-HEADS_KEPT = 30
-
-
-def record_head(d, branch, sha):
-    """Remembers a head pushed to `branch` in <lead-dir>/heads.json. The watcher finds where a stacked branch forked from
-    its parent by looking for the newest remembered parent head the child contains."""
-    path = pathlib.Path(d) / "heads.json"
-    try:
-        heads = json.loads(path.read_text())
-    except (OSError, ValueError):
-        heads = {}
-    kept = [h for h in heads.get(branch, []) if h != sha] + [sha]
-    heads[branch] = kept[-HEADS_KEPT:]
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(heads, indent=2))
-    tmp.replace(path)
-
-
-def fork_point(d, cwd, parent, head="HEAD"):
-    """The newest remembered head of `parent` that `head` contains, which is where its own commits start. Falls back to
-    the merge base with origin/<parent>, which is wrong only when the parent was rewritten before anything was remembered."""
-    def git(*args):
-        return subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, timeout=30)
-    try:
-        heads = json.loads((pathlib.Path(d) / "heads.json").read_text()).get(parent, [])
-    except (OSError, ValueError):
-        heads = []
-    for sha in reversed(heads):
-        if git("merge-base", "--is-ancestor", sha, head).returncode == 0:
-            return sha
-    return git("merge-base", f"origin/{parent}", head).stdout.strip() or None
-
-
 def schema_outside_base(d, branch, repo, files):
     """Schema files (checks.json `schemaPaths`) in the diff of a lead unit that isn't a base unit. Schema changes ship
     first, in base units, so the units that use them can branch from the default branch. The lead lets one unit carry

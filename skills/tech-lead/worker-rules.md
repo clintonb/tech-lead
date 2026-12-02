@@ -7,7 +7,7 @@ If `~/.claude/tech-lead/worker-rules.md` exists, read it too. Its rules add to t
 ## Build
 
 - ★ Code, typecheck, lint, format, specs, commits, rebases and pushes happen in a local git worktree.
-- On a stacked unit, your branch holds only your commits on top of the parent's current head. Before each push, `git fetch` and `git rebase --onto origin/<parent> <old parent head> <branch>` if the parent moved. ready-push refuses a branch that lacks the parent's head and prints the exact command.
+- Fixes land as new commits. Never rebase a stacked branch onto its parent, restack, or recreate a stack: each rebase force-pushes and reruns CI. Rebase only when your PR conflicts with its base and can't merge, and never resolve with a merge commit.
 - If your PR is in a GitHub stack or has auto-merge on, don't rebase it because a parent merged or moved. GitHub rebases it when the PR below merges, and a push cancels the queued merge. Push only to fix a conflict, a failing check or a review finding.
 - Read the repo's conventions before you write code: its `CLAUDE.md`, `AGENTS.md` and rules files, and any your brief names. Follow them over habit, for example on test layout and where a spec lives.
 - Implement the behavior bullets in your brief. Old code may show you edge cases. Never port it function by function.
