@@ -64,7 +64,7 @@ def main():
             blockers.append(f"Unit {unit['id']} has no branch in {d}/state.json. Ask the lead to set it, then open the draft PR against the default branch.")
             continue
         try:
-            pr = lead_lib.pr_state(state["repo"], ref)
+            pr = lead_lib.pr_state(unit.get("repo") or state["repo"], ref)
         except Exception as e:
             print(f"worker-stop-gate: could not read PR state for {ref} ({e}); skipping it", file=sys.stderr)
             continue

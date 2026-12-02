@@ -203,7 +203,7 @@ def park_gate(payload):
         if unit.get("owner") != tool_input.get("to") or unit.get("status") in (*lead_lib.HOLD, *lead_lib.DONE) or not unit.get("pr"):
             continue
         try:
-            pr = lead_lib.pr_state(state["repo"], unit["pr"])
+            pr = lead_lib.pr_state(unit.get("repo") or state["repo"], unit["pr"])
         except Exception:
             continue
         if pr["state"] == "red":

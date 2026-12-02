@@ -133,6 +133,10 @@ cat > "$HD/state.json" <<J
  {"id":"no-reason","status":"paused"},
  {"id":"working","owner":"w-x"}]}
 J
+RD="$T/unit-repo"; mkdir -p "$RD"
+printf '{"title":"t","repo":"o/elsewhere","units":[{"id":"red","repo":"%s","pr":%s,"owner":"w-red"}]}' "$REPO" "$RED_PR" > "$RD/state.json"
+check "stop gate reads a unit's own repo" block worker-stop-gate.py "$(stop pr-worker "$(mk "UNIT: red
+LEAD_DIR: $RD" unitrepo)")"
 held=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; print("\n".join(lead_lib.unstarted_problems(sys.argv[2])))' "$H" "$HD")
 expect "held on a merged PR" "$(grep -c "on-merged-pr: held on #$MERGED, which has merged" <<<"$held")" 1
 expect "held on a merged unit" "$(grep -c "on-merged-unit: held on unit base" <<<"$held")" 1
