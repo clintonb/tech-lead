@@ -427,6 +427,13 @@ rm -rf "$SD/inbox"
 expect "a fresh check failure isn't STALE yet, but has a deadline" "$(stale 5 "tests failed: shard 8") $(cat "$SD/inbox/lead.log" 2>/dev/null | grep -c STALE)" "due 0"
 expect "an old head's new review finding isn't STALE at once" "$(stale 40 "vori-swift review lists 1 finding" >/dev/null; grep -c STALE "$SD/inbox/lead.log" 2>/dev/null || true)" 0
 
+# A failed publish tells the lead once, while the local page stays current.
+PD="$T/pub"; mkdir -p "$PD/bin"; echo '{"title":"p","repo":"o/r","units":[],"pageId":"pg1"}' > "$PD/state.json"
+printf '#!/bin/sh\necho "Error: Not logged in" >&2\nexit 1\n' > "$PD/bin/superset"; chmod +x "$PD/bin/superset"
+pub() { PATH="$PD/bin:$PATH" CLAUDE_PLUGIN_OPTION_TRACKER_PUBLISHER=superset node "$ROOT/tracker/build.mjs" "$PD" --publish >/dev/null 2>&1; }
+pub; rm -f "$PD/tracker/published.json.keep"; python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["failedAt"]-=10*60*1000; d["hash"]="x"; json.dump(d,open(p,"w"))' "$PD/tracker/published.json"; pub
+expect "a failed publish tells the lead once" "$(grep -c 'PUBLISH the tracker page failed to publish (Error: Not logged in)' "$PD/inbox/lead.log")" 1
+
 # Reviews and failed checks reach an inbox from the event log alone, with no GitHub call.
 RD="$T/route"; mkdir -p "$RD"
 echo '{"repo":"o/r","units":[{"id":"u","pr":7,"owner":"w-gone"},{"id":"m","pr":8,"owner":"w","status":"merged"}]}' > "$RD/state.json"

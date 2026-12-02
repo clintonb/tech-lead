@@ -485,8 +485,9 @@ function build(dir, { publish, note = '' }) {
   const out = join(outDir, 'index.html');
   writeFileSync(out, `<!doctype html><html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>${esc(view.state.title)}</title>${STYLE}</head><body class="auto"><main><p class="lede"><small>Built ${pt(new Date().toISOString())} from live GitHub state.</small></p>${body}</main></body></html>`);
   // A failed publish leaves the local page current and retries at most every PUBLISH_RETRY_MS, so a missing CLI or an
-  // expired login neither stops the watcher nor fills its log.
-  const PUBLISH_RETRY_MS = 30 * 60 * 1000;
+  // expired login neither stops the watcher nor fills its log. The lead hears about the first failure in a row, since
+  // the page the owner opens goes stale until someone publishes it another way.
+  const PUBLISH_RETRY_MS = 5 * 60 * 1000;
   if (publish && option('tracker_publisher') === 'superset' && prev.hash !== hash && !(prev.failedAt && Date.now() - prev.failedAt < PUBLISH_RETRY_MS)) {
     const label = `${view.awaiting.length} awaiting, ${view.inProgress.length} in progress`;
     const target = view.state.pageId ? ['--page', view.state.pageId] : ['--visibility', 'org', '--no-watch'];
@@ -498,6 +499,11 @@ function build(dir, { publish, note = '' }) {
       const why = e.code === 'ENOENT' ? 'the superset CLI is not on PATH' : (e.stderr?.toString() || e.message).split('\n')[0];
       console.error(`${new Date().toISOString()} publish failed (${why}); the page stays at ${out}. Retrying in 30 min.`);
       writeFileSync(statePath, JSON.stringify({ ...prev, failedAt: Date.now(), error: why }));
+      if (!prev.failedAt) {
+        mkdirSync(join(dir, 'inbox'), { recursive: true });
+        const page = view.state.pageId ? ` to page ${view.state.pageId}` : '';
+        appendFileSync(join(dir, 'inbox', 'lead.log'), `${new Date().toISOString()} PUBLISH the tracker page failed to publish (${why}), so the page the owner opens is stale. Publish ${out}${page} with the superset MCP pages_publish tool now. The watcher retries every 5 minutes.\n`);
+      }
     }
   }
   return { view, out };

@@ -44,6 +44,7 @@ It writes every line to `<lead-dir>/inbox/lead.log`, the only inbox anyone watch
 
 - `ORPHAN`: a blocker on a PR whose owner isn't running.
 - `READY`: a PR just turned yellow or green, once per head.
+- `PUBLISH`: the tracker page failed to publish, so the owner's page is stale. Publish the file it names with the superset MCP `pages_publish` tool in that turn.
 - `STALE`, `ROUNDS`, `OVERLOADED`, `STUCK`, `CLOSED` and `SHUTDOWN`, covered below.
 
 Watch the inbox with `inbox-wait.sh <lead-dir>`, run with Bash `run_in_background`. It exits on the next line, and the completion wakes you. Act on the lines, then start it again. It is the only waiter: workers have none, because your forwarded messages wake them. A Monitor expires after 30 minutes, so never use one. A Stop hook won't let you go idle without the waiter running, unless the project is closed.
