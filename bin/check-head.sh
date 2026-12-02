@@ -7,8 +7,8 @@ SHA=$(git rev-parse HEAD)
 MARKS="${TECH_LEAD_HOME:-$HOME/.claude}/tech-lead/state/checks"
 [[ -z "$(git status --porcelain --untracked-files=no)" ]] || { echo "check-head: commit or drop tracked changes first; the checks must see exactly what gets pushed" >&2; exit 1; }
 git fetch --quiet origin "$("$(dirname "$(realpath "$0")")/default-branch.sh" .)"
-# The repo declares its own static checks: a lint:strict:changed script set, a package.json `check` script, or an
-# executable scripts/check or scripts/lint (the scripts-to-rule-them-all layout).
+# The checks are, in order: a `check` command for the repo in checks.json, a lint:strict:changed script set, a
+# package.json `check` script, or an executable scripts/check or scripts/lint (the scripts-to-rule-them-all layout).
 has_script() { [[ -f package.json ]] && node -e 'process.exit(require("./package.json").scripts?.[process.argv[1]] ? 0 : 1)' "$1"; }
 if [[ -f .nvmrc ]]; then set +u; . ~/.nvm/nvm.sh >/dev/null && nvm use >/dev/null; set -u; fi
 # go.mod pins the Go version the way .nvmrc pins Node. A newer local Go breaks linters built for the pinned one.
@@ -16,7 +16,11 @@ if [[ -f go.mod ]]; then
   GOVER=$(awk '$1=="toolchain"{print $2; exit}' go.mod); [[ -n "$GOVER" ]] || GOVER=go$(awk '$1=="go"{print $2; exit}' go.mod)
   export GOTOOLCHAIN="$GOVER"
 fi
-if has_script lint:strict:changed; then
+SLUG=$(git config remote.origin.url | sed -E 's#^(https://github.com/|git@github.com:)##; s#\.git$##')
+DECLARED=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; print(lead_lib.repo_config(sys.argv[2]).get("check") or "")' "$(dirname "$(realpath "$0")")/../hooks" "$SLUG")
+if [[ -n "$DECLARED" ]]; then
+  bash -c "$DECLARED"
+elif has_script lint:strict:changed; then
   pnpm typecheck
   pnpm lint
   pnpm lint:strict:changed
@@ -28,8 +32,7 @@ elif [[ -x scripts/check || -x scripts/lint ]]; then
   [[ ! -x scripts/bootstrap ]] || scripts/bootstrap
   if [[ -x scripts/check ]]; then scripts/check; else scripts/lint; fi
 else
-  echo "check-head: this repo declares no static checks. Add a package.json \"check\" script or an executable scripts/check to the repo in its own PR." >&2
-  exit 1
+  echo "check-head: $SLUG has no static checks to run locally, so CI runs them. Never add a script to the repo for this. A \"check\" command for $SLUG in the tech-lead checks.json runs them before each push." >&2
 fi
 mkdir -p "$MARKS" && date -u +%FT%TZ > "$MARKS/$SHA"
 echo "check-head: $SHA passed the static checks" >&2

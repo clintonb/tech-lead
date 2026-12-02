@@ -246,6 +246,20 @@ jt "jest on two affected specs with a worker cap" allow "--maxWorkers=2 lib/a.sp
 jt "jest on a spec the branch doesn't touch" deny "lib/b.spec.ts"
 check "grep that mentions jest" allow role-gate.py "$(pre pr-worker Bash "{\"command\":\"ls node_modules/.bin | grep -E '^(tsx|jest)$'\"}")"
 
+# check-head runs a repo's checks.json `check` command, and passes a repo with no checks so CI runs them.
+CR="$T/checkrepo"; git init -q -b main "$CR"; git -C "$CR" remote add origin https://github.com/o/docs.git
+git -C "$CR" -c user.email=t@example.com -c user.name=t -c commit.gpgsign=false commit -q --allow-empty -m x
+git clone -q --bare "$CR" "$T/checkrepo.git"; git -C "$CR" config url."$T/checkrepo.git".insteadOf https://github.com/o/docs.git
+git -C "$CR" fetch -q origin; git -C "$CR" remote set-head origin main
+ch() { bash "$ROOT/bin/check-head.sh" "$CR" 2>&1; }
+mkdir -p "$TECH_LEAD_HOME/tech-lead"; [[ -f "$TECH_LEAD_HOME/tech-lead/checks.json" ]] && cp "$TECH_LEAD_HOME/tech-lead/checks.json" "$T/checks.bak"
+echo '{"o/docs": {"check": "echo DECLARED-CHECK-RAN"}}' > "$TECH_LEAD_HOME/tech-lead/checks.json"
+expect "check-head runs the repo's declared check" "$(ch | grep -c DECLARED-CHECK-RAN)" 1
+echo '{}' > "$TECH_LEAD_HOME/tech-lead/checks.json"
+expect "check-head passes a repo with no checks" "$(ch | grep -c 'passed the static checks')" 1
+expect "check-head never says to add a script" "$(ch | grep -ci 'in its own PR')" 0
+if [[ -f "$T/checks.bak" ]]; then cp "$T/checks.bak" "$TECH_LEAD_HOME/tech-lead/checks.json"; else rm "$TECH_LEAD_HOME/tech-lead/checks.json"; fi
+
 # PR size: refused at create and ready, never at push, and only the lead's recorded sizeReason lets one through.
 sz() { python3 -c 'import sys, json; sys.path.insert(0, sys.argv[1]); import lead_lib; print(lead_lib.size_problem(sys.argv[2], "o/r", sys.argv[3], json.loads(sys.argv[4])) is not None)' "$H" "$LD" "$@"; }
 expect "PR over the size limit" "$(sz big '[["src/a.ts", 900], ["src/a.spec.ts", 400]]')" True
@@ -392,6 +406,19 @@ for u in s["units"]:
 json.dump(s, open(p, "w"))
 PY
 expect "the lead's growthReason lets a grown PR through" "$(verdict "$(ask_review 6 450)")" allow
+# A failed check is STALE 30 minutes after the push, even when the watcher first saw it later.
+SD="$T/stale"; mkdir -p "$SD"; echo '{"repo":"o/r","units":[{"id":"u","pr":1,"owner":"w"}]}' > "$SD/state.json"
+stale() { M="$ROOT/tracker/build.mjs" D="$SD" PUSHED="$1" ACTION="$2" node --input-type=module -e '
+const e = process.env; const m = await import(e.M);
+const p = { key: "1", label: "#1", url: "u", state: "red", head: "h", owner: "w", ownerLive: true, actions: [e.ACTION], waits: [], pushedAt: new Date(Date.now() - Number(e.PUSHED) * 60000).toISOString() };
+const due = m.notify(e.D, { inProgress: [p], awaiting: [], autoMerging: [], orphans: [], state: JSON.parse((await import("node:fs")).readFileSync(e.D + "/state.json", "utf8")) });
+console.log(Number.isFinite(due) ? "due" : "none");'; rm -f "$SD/notify-state.json"; }
+stale 40 "tests failed: shard 8" >/dev/null
+expect "a check failed since a push 40 min ago is STALE at once" "$(grep -c '^.* STALE #1' "$SD/inbox/lead.log")" 1
+rm -rf "$SD/inbox"
+expect "a fresh check failure isn't STALE yet, but has a deadline" "$(stale 5 "tests failed: shard 8") $(cat "$SD/inbox/lead.log" 2>/dev/null | grep -c STALE)" "due 0"
+expect "an old head's new review finding isn't STALE at once" "$(stale 40 "vori-swift review lists 1 finding" >/dev/null; grep -c STALE "$SD/inbox/lead.log" 2>/dev/null || echo 0)" 0
+
 # Reviews and failed checks reach an inbox from the event log alone, with no GitHub call.
 RD="$T/route"; mkdir -p "$RD"
 echo '{"repo":"o/r","units":[{"id":"u","pr":7,"owner":"w-gone"},{"id":"m","pr":8,"owner":"w","status":"merged"}]}' > "$RD/state.json"

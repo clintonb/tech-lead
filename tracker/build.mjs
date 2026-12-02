@@ -225,11 +225,12 @@ function watch(dir) {
   let idleTicks = 0;
   const log = (msg) => console.error(`${new Date().toISOString()} ${msg}`);
   const stateMtime = () => { try { return statSync(join(dir, 'state.json')).mtimeMs; } catch { return 0; } };
+  let staleDue = Infinity;
   const tick = () => {
     let delay = FAST_MS;
     try {
       const { view } = build(dir, { publish: true });
-      notify(dir, view);
+      staleDue = notify(dir, view);
       const prs = [...view.inProgress, ...view.awaiting, ...view.autoMerging];
       try { rebaseConflicting(dir, { prs }); } catch (e) { log(`rebase failed: ${e.message.split('\n')[0]}`); }
       const sig = JSON.stringify(prs.map((p) => [p.key, p.state, p.head, p.actions, p.waits, p.ownerLive]).sort());
@@ -263,7 +264,8 @@ function watch(dir) {
     let pending = false;
     const forwarded = forwardedRepos();
     const evented = limited === 0 && repos.size && forwarded && [...repos].every((r) => forwarded.has(r));
-    const due = Date.now() + (evented ? EVENT_SAFETY_MS : delay);
+    // Wake when a red PR's STALE deadline passes, so the warning doesn't wait for the next event or safety rebuild.
+    const due = Math.min(Date.now() + (evented ? EVENT_SAFETY_MS : delay), Math.max(staleDue + 5000, Date.now() + FAST_MS));
     const since = stateMtime();
     let offset = eventsSize();
     const wait = () => {
@@ -362,6 +364,7 @@ function rateLimitWait(attempt) {
 }
 
 export function notify(dir, view) {
+  let staleDue = Infinity;
   const statePath = join(dir, 'notify-state.json');
   const prev = readJson(statePath, {});
   const next = {};
@@ -378,7 +381,10 @@ export function notify(dir, view) {
       // hasn't moved escalates to the lead until it does.
       const limit = p.actions.some((a) => a.startsWith('conflicts with')) ? STALE_CONFLICT_MS : STALE_MS;
       const [head, since, warned, count] = (prev[`red:${p.key}`] ?? '').split(' ');
-      const start = head === p.head ? Number(since) : Date.parse(at);
+      // A failed check has been sitting since the head was pushed, which can be long before this watcher first saw it.
+      const failed = p.actions.some((a) => /^(tests|static checks) failed/.test(a));
+      const seen = head === p.head ? Number(since) : Date.parse(at);
+      const start = failed && p.pushedAt ? Math.min(seen, Date.parse(p.pushedAt)) : seen;
       const lastWarn = head === p.head ? Number(warned || 0) : 0;
       let warnings = head === p.head ? Number(count || 0) : 0;
       const now = Date.parse(at);
@@ -390,6 +396,7 @@ export function notify(dir, view) {
         send('lead', `STALE ${p.label} ${p.url} has been red for ${mins} min with no new push (owner ${p.owner ?? 'none'}): ${p.actions.join('; ')}. Messages are not reaching a fix. Spawn a dedicated pr-worker for this PR alone now, and stop the old owner from touching its branch.${last}`);
         warnedAt = now;
       }
+      if (warnings < STALE_MAX) { staleDue = Math.min(staleDue, Math.max(start, warnedAt || start) + limit); }
       next[`red:${p.key}`] = `${p.head} ${start} ${warnedAt} ${warnings}`;
     }
     if ((p.reviewRounds ?? 0) >= ROUNDS_LIMIT) {
@@ -435,6 +442,7 @@ export function notify(dir, view) {
     }
   }
   writeFileSync(statePath, JSON.stringify(next));
+  return staleDue;
 }
 
 // The lead edits state.json too, so re-read it right before adding the new page's id.

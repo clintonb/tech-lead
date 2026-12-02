@@ -72,10 +72,11 @@ Set `"closed": true` in `state.json` when the project is done. That stops the wa
 
 `check-head.sh` runs the checks a repo declares, in this order:
 
-1. A `check` script in `package.json`, run with `pnpm check`.
-2. An executable `scripts/check` or `scripts/lint`, after `scripts/bootstrap` when it exists. In a Go repo it uses the Go version that `go.mod` pins.
+1. The repo's `check` command in `checks.json`, such as `{"owner/docs": {"check": "python3 scripts/build_index.py --check"}}`.
+2. A `check` script in `package.json`, run with `pnpm check`.
+3. An executable `scripts/check` or `scripts/lint`, after `scripts/bootstrap` when it exists. In a Go repo it uses the Go version that `go.mod` pins.
 
-A repo with none of these is skipped by the push gate. Add a `check` script to the repo rather than special-casing it.
+A repo with none of these pushes without local checks, and CI runs them.
 
 ## Tests
 

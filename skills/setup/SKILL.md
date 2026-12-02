@@ -75,7 +75,7 @@ Write lead rules to `~/.claude/tech-lead/lead-rules.md` and worker rules to `~/.
 
 ### 5. Push gate repos
 
-`check-head.sh` runs the static checks a repo declares: a `check` script in package.json, or an executable `scripts/check` or `scripts/lint`. For each repo from step 3, check that one of these exists. If none does, tell the user the push gate skips that repo, and that the fix is a `check` script in the repo itself.
+`check-head.sh` runs a repo's `check` command from checks.json, else a `check` script in package.json, else an executable `scripts/check` or `scripts/lint`. For each repo from step 3 with none of these, find the command its CI runs and offer to add it as that repo's `check` in checks.json. Never add a script to the repo for this.
 
 ### 6. Confirm
 
