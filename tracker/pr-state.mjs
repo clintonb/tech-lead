@@ -44,16 +44,24 @@ const PR_FIELDS = `id number title url state isDraft additions deletions baseRef
   commits(last: 1) { nodes { commit { committedDate statusCheckRollup { contexts(first: 100) { nodes { __typename
     ... on CheckRun { name conclusion status startedAt completedAt } ... on StatusContext { context state createdAt } } } } } } }`;
 
+const FETCH_BATCH = 15;
+
 export function fetchPrs(refs, repo) {
   const [owner, name] = repo.split('/');
   const field = (r, i) => /^\d+$/.test(String(r))
     ? `p${i}: pullRequest(number: ${r}) { ${PR_FIELDS} }`
     : `p${i}: pullRequests(headRefName: "${r}", states: OPEN, first: 1) { nodes { ${PR_FIELDS} } }`;
-  const data = gql(`{ repository(owner: "${owner}", name: "${name}") { ${refs.map(field).join('\n')} } }`).data.repository;
-  return refs.map((r, i) => {
-    const v = data[`p${i}`];
-    return v?.nodes ? v.nodes[0] ?? null : v;
-  });
+  const out = [];
+  // GitHub answers a 502 when one query asks for too many PRs, so ask for them in batches.
+  for (let start = 0; start < refs.length; start += FETCH_BATCH) {
+    const batch = refs.slice(start, start + FETCH_BATCH);
+    const data = gql(`{ repository(owner: "${owner}", name: "${name}") { ${batch.map(field).join('\n')} } }`).data.repository;
+    batch.forEach((r, i) => {
+      const v = data[`p${i}`];
+      out.push(v?.nodes ? v.nodes[0] ?? null : v);
+    });
+  }
+  return out;
 }
 
 const isDone = (c) => (c.__typename === 'CheckRun' ? c.status === 'COMPLETED' : !['PENDING', 'EXPECTED'].includes(c.state));

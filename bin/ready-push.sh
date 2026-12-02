@@ -33,7 +33,9 @@ if [[ "$BASE" != "$DEFAULT" ]]; then
   run "git fetch --quiet origin $BASE"
 fi
 # A push that rewrites the branch's history is refused for a PR in a stack, unless it conflicts or the owner ordered it.
+REWRITE=""
 if run "git fetch --quiet origin $(printf %q "$BRANCH")" 2>/dev/null && ! run "git merge-base --is-ancestor origin/$(printf %q "$BRANCH") HEAD"; then
+  REWRITE=1
   PR_NUM=$(gh pr view "$BRANCH" --repo "$GH_REPO" --json number --jq .number 2>/dev/null || true)
   MERGEABLE=${READY_PUSH_MERGEABLE:-$(gh pr view "$BRANCH" --repo "$GH_REPO" --json mergeable --jq .mergeable 2>/dev/null || echo UNKNOWN)}
   CHILDREN=$( { gh pr list --repo "$GH_REPO" --base "$BRANCH" --state open --json number --jq '.[] | "#\(.number)"' 2>/dev/null || true; LIB 'print("\n".join(u.get("branch") for u in (lead_lib.load_state(sys.argv[2]) or {}).get("units", []) if u.get("stackOn") == sys.argv[3] and u.get("status") not in ("merged", "dropped", "closed")))' "$LEAD_DIR" "$BRANCH"; } | grep . | sort -u | paste -sd, - || true)
@@ -49,12 +51,14 @@ $SCHEMA"
 $STRAYS"
 
 
-echo "ready-push: $BRANCH, base $BASE. Running static checks..." >&2
 [[ -z "$DRY" ]] || { echo "ready-push: dry run, gates passed" >&2; exit 0; }
 FREE_KB=$(df -k "$REPO" | awk 'NR==2 {print $4}')
-if (( FREE_KB < 3 * 1024 * 1024 )); then
+if [[ -n "$REWRITE" ]]; then
+  echo "ready-push: $BRANCH, base $BASE. A rebase changes no code of its own, so it pushes now and CI runs the checks." >&2
+elif (( FREE_KB < 3 * 1024 * 1024 )); then
   echo "ready-push: under 3 GiB free, so the static checks can't run. Pushing without them. CI will run them." >&2
 else
+  echo "ready-push: $BRANCH, base $BASE. Running static checks..." >&2
   "$HERE/check-head.sh" "$REPO" || fail "static checks failed; fix them before pushing"
 fi
 

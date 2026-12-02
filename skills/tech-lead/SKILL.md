@@ -108,6 +108,7 @@ Record every stack before the brief goes out: set `stackOn` to the parent unit's
 - Rebase a stacked PR only when it conflicts with its base or the owner asks for it by number. ready-push refuses any other rewrite of a stacked PR.
 - A request covers the PRs it names. Never rebase the PRs below them to make way, or the PRs above to follow.
 - Fixes land as new commits. Resolve a conflict by rebasing, never with a merge commit.
+- A rebase takes minutes, not tens of minutes. Tell the worker to rebase and push. Never ask for local specs or checks before a rebase push, since CI runs them.
 - A PR based on a branch with no open PR (a dropped or closed parent) turns red. Route it to the owning worker like any other blocker.
 - When you split a PR, close the old one, and clear `stackOn` once its parent merges.
 
