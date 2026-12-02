@@ -35,7 +35,7 @@ const retry = (fn) => {
 };
 const gql = (query) => retry(() => JSON.parse(execFileSync('gh', ['api', 'graphql', '-f', `query=${query}`], { encoding: 'utf8', maxBuffer: 64 << 20 })));
 
-const PR_FIELDS = `number title url state isDraft additions deletions baseRefName headRefName mergeable headRefOid
+const PR_FIELDS = `id number title url state isDraft additions deletions baseRefName headRefName mergeable headRefOid
   author { login }
   autoMergeRequest { enabledAt mergeMethod enabledBy { login } }
   reviewThreads(first: 100) { nodes { id isResolved comments(first: 1) { nodes { author { login } path } } } }
@@ -106,22 +106,31 @@ export function classify(pr) {
   const listed = onHead ? [...onHead.body.matchAll(/\*\*P(\d)\*\*\s+([^\n]+)/g)].map((m) => ({ p: Number(m[1]), title: m[2].trim() })) : [];
   const findings = listed.map((f) => `P${f.p} ${f.title}`);
   const minorFindings = [];
-  const verdict = onHead ? (/APPROVE/.test(onHead.body.split('\n')[0]) && !findings.length ? 'approve' : 'changes') : null;
+  // Inline comments on an APPROVE are findings too. Resolving their threads doesn't clear them: only a later review on
+  // the head that raises nothing does, so a declined finding stands until the bot has read the rebuttal.
+  const inline = onHead?.comments?.totalCount ?? 0;
+  const verdict = onHead ? (/APPROVE/.test(onHead.body.split('\n')[0]) && !findings.length && !inline ? 'approve' : 'changes') : null;
   const headAt = head?.committedDate ?? '';
   const requested = Boolean(REQUEST) && pr.comments.nodes.some((c) => REQUEST_RE.test(c.body) && c.createdAt >= headAt);
+  const rereview = verdict === 'changes' && Boolean(REQUEST) && pr.comments.nodes.some((c) => REQUEST_RE.test(c.body) && c.createdAt > onHead.submittedAt);
 
   const actions = [];
   if (pr.mergeable === 'CONFLICTING') { actions.push(`conflicts with ${pr.baseRefName}`); }
   if (failed.static.length) { actions.push(`static checks failed: ${failed.static.join(', ')}`); }
   if (failed.test.length) { actions.push(`tests failed: ${failed.test.join(', ')}`); }
   if (openThreads.length) { actions.push(`${openThreads.length} unresolved thread(s): ${openThreads.map((t) => t.id).join(', ')}`); }
-  if (verdict === 'changes') { actions.push(`${BOT} review on ${pr.headRefOid.slice(0, 8)} lists ${findings.length ? `finding(s) still to fix or disprove: ${findings.join('; ')}` : 'requested changes'}`); }
+  if (verdict === 'changes' && !rereview) {
+    const what = findings.length ? `finding(s) still to fix or disprove: ${findings.join('; ')}`
+      : inline ? `${inline} inline finding(s): fix them, or reply with the evidence and request a review on this head`
+        : 'requested changes';
+    actions.push(`${BOT} review on ${pr.headRefOid.slice(0, 8)} lists ${what}`);
+  }
   if (useBot && !verdict && !requested) { actions.push(`no ${BOT} review requested on head ${pr.headRefOid.slice(0, 8)}`); }
 
   const waits = [];
   if (!started) { waits.push('CI not started on head'); }
   if (pending.static.length) { waits.push(`static checks running: ${pending.static.join(', ')}`); }
-  if (useBot && !verdict && requested) { waits.push(`${BOT} review running`); }
+  if (useBot && ((!verdict && requested) || rereview)) { waits.push(`${BOT} review running`); }
 
   const state = actions.length ? 'red'
     : waits.length ? 'waiting'
@@ -130,7 +139,7 @@ export function classify(pr) {
   return {
     repo, number: pr.number, title: pr.title, url: pr.url, branch: pr.headRefName, base: pr.baseRefName,
     head: pr.headRefOid, conflicting: pr.mergeable === 'CONFLICTING', draft: pr.isDraft, autoMerge: pr.autoMergeRequest ? { method: pr.autoMergeRequest.mergeMethod, enabledAt: pr.autoMergeRequest.enabledAt, by: pr.autoMergeRequest.enabledBy?.login } : null, additions: pr.additions, deletions: pr.deletions,
-    state, actions, waits, testsRunning: pending.test, openThreads, minorFindings, reviewRounds, pushedAt: headAt,
+    nodeId: pr.id, headFindings: verdict === 'changes', state, actions, waits, testsRunning: pending.test, openThreads, minorFindings, reviewRounds, pushedAt: headAt,
   };
 }
 

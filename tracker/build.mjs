@@ -260,8 +260,10 @@ function watch(dir) {
     let offset = eventsSize();
     const wait = () => {
       const size = eventsSize();
-      const event = evented && size !== offset && newEventFor(repos, offset, size);
+      const events = size !== offset ? readEvents(offset, size) : [];
       offset = size;
+      try { routeEvents(dir, events); } catch (e) { log(`event routing failed: ${e.message.split('\n')[0]}`); }
+      const event = evented && (events === null || events.some((e) => repos.has(e.repo)));
       if (Date.now() >= due || stateMtime() !== since || event) { tick(); } else { setTimeout(wait, Math.min(WAKE_CHECK_MS, due - Date.now())); }
     };
     setTimeout(wait, Math.min(WAKE_CHECK_MS, delay));
@@ -276,14 +278,51 @@ function leadRepos(dir) {
 
 const eventsSize = () => { try { return statSync(EVENTS).size; } catch { return 0; } };
 
-// True when the event log grew between from and to with an event for one of repos. A rotated log counts as new.
-function newEventFor(repos, from, to) {
-  if (to < from) { return true; }
+// The events appended between from and to, or null when the log rotated.
+function readEvents(from, to) {
+  if (to < from) { return null; }
   const buf = Buffer.alloc(to - from);
   const fd = openSync(EVENTS, 'r');
   try { readSync(fd, buf, 0, buf.length, from); } finally { closeSync(fd); }
-  const text = buf.toString('utf8');
-  return text.split('\n').some((line) => { try { return repos.has(JSON.parse(line).repo); } catch { return false; } });
+  return buf.toString('utf8').split('\n').flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } });
+}
+
+let me;
+const selfLogin = () => {
+  if (me === undefined) { try { me = execFileSync('gh', ['api', 'user', '--jq', '.login'], { encoding: 'utf8' }).trim(); } catch { me = null; } }
+  return me;
+};
+
+// Sends each review and failed check on a unit's PR to its owner, or to the lead when the owner isn't running, straight
+// from the event log. It needs no GitHub call, so feedback still reaches someone while PR state is rate-limited.
+// Reviews by this account are skipped: workers post their thread replies with it.
+export function routeEvents(dir, events) {
+  if (!events?.length) { return; }
+  const state = readJson(join(dir, 'state.json'), {});
+  const units = new Map((state.units ?? []).filter((u) => u.pr && !['merged', 'dropped'].includes(u.status))
+    .map((u) => [`${unitRepo(state, u)}#${u.pr}`, u]));
+  const lines = [];
+  for (const e of events) {
+    const unit = units.get(`${e.repo}#${e.pr}`);
+    if (!unit) { continue; }
+    const label = prLabel(state, e.repo, e.pr);
+    const url = `https://github.com/${e.repo}/pull/${e.pr}`;
+    if (e.kind === 'pull_request_review' && e.action === 'submitted' && e.actor !== selfLogin()) {
+      const said = (e.body ?? '').replace(/<!--[\s\S]*?-->/g, '').replace(/\s+/g, ' ').trim().slice(0, 200);
+      lines.push([unit, `REVIEW ${label} ${url} ${e.actor} reviewed ${(e.head ?? '').slice(0, 8)} (${e.state}): ${said || 'inline comments only'}. Fix or disprove every finding, inline ones included, even under an APPROVE.`]);
+    } else if (e.kind === 'check_suite' && e.action === 'completed' && ['failure', 'timed_out'].includes(e.conclusion)) {
+      lines.push([unit, `CHECK ${label} ${url} ${e.app ?? 'a check suite'} ${e.conclusion} on ${(e.head ?? '').slice(0, 8)}. Read the failed run and fix it.`]);
+    }
+  }
+  if (!lines.length) { return; }
+  const live = liveOwners(dir);
+  const inbox = join(dir, 'inbox');
+  mkdirSync(inbox, { recursive: true });
+  const at = new Date().toISOString();
+  for (const [unit, line] of lines) {
+    const who = unit.owner && live.has(unit.owner) ? unit.owner : 'lead';
+    appendFileSync(join(inbox, `${who}.log`), `${at} ${line}${who === 'lead' ? ` (owner ${unit.owner ?? 'none'} is not running)` : ''}\n`);
+  }
 }
 
 // No work: nothing a worker or a pending check could change, and a lead that hasn't acted for LEAD_IDLE_MS. A red PR

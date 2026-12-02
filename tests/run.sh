@@ -332,4 +332,16 @@ QW=$(mk "$(printf 'UNIT: red\nLEAD_DIR: %s' "$LD")" quality-replacement)
 head -c 400 /dev/zero | tr "\0" x > "$LD/rounds/4242-6.md"
 expect "a replacement worker inherits the credit" "$(verdict "$(ask_review 6)")" allow
 expect "round 3 without the analysis still denied" "$(verdict "$(ask_review 3)")" deny
+# Reviews and failed checks reach an inbox from the event log alone, with no GitHub call.
+RD="$T/route"; mkdir -p "$RD"
+echo '{"repo":"o/r","units":[{"id":"u","pr":7,"owner":"w-gone"},{"id":"m","pr":8,"owner":"w","status":"merged"}]}' > "$RD/state.json"
+node --input-type=module -e "
+import { routeEvents } from '$ROOT/tracker/build.mjs';
+routeEvents('$RD', [
+  { repo: 'o/r', pr: 7, kind: 'pull_request_review', action: 'submitted', actor: 'review-bot[bot]', state: 'commented', head: 'abcdef123', body: '✅ APPROVE' },
+  { repo: 'o/r', pr: 7, kind: 'check_suite', action: 'completed', conclusion: 'failure', app: 'github-actions', head: 'abcdef123' },
+  { repo: 'o/r', pr: 8, kind: 'pull_request_review', action: 'submitted', actor: 'review-bot[bot]', state: 'commented', body: 'x' },
+  { repo: 'o/r', pr: 7, kind: 'pull_request_review', action: 'submitted', actor: '$(gh api user --jq .login)', state: 'commented', body: 'my reply' },
+]);" 2>/dev/null
+expect "an APPROVE review and a failed check route to the lead when the owner is gone" "$(cut -d' ' -f2 "$RD/inbox/lead.log" 2>/dev/null | tr '\n' ' ')" "REVIEW CHECK "
 echo "---- $PASS passed, $FAILN failed"; exit $FAILN
