@@ -53,7 +53,22 @@ def _env(key):
     return None if v is None or "${user_config." in v else v
 
 
+def _live(key):
+    """The option as settings.json has it now. A session's environment holds the value from when it started, so a
+    changed setting would otherwise wait for every session to restart."""
+    path = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude") / "settings.json"
+    try:
+        configs = json.loads(path.read_text()).get("pluginConfigs", {})
+    except (OSError, ValueError):
+        return None
+    v = next((c.get("options", {}).get(key) for name, c in configs.items() if name.split("@")[0] == PLUGIN), None)
+    return None if v is None else str(v)
+
+
 def option(key):
+    live = _live(key)
+    if live is not None:
+        return live
     env = _env(key)
     if env is not None:
         return env
