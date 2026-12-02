@@ -4,6 +4,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import shutil
 import subprocess
 import time
@@ -521,6 +522,69 @@ def default_branch(cwd):
     except (subprocess.SubprocessError, OSError):
         out = ""
     return out or "master"
+
+
+TEST_RUNNER = re.compile(r"(?:\b(?:pnpm|npx|yarn)\s+(?:exec\s+)?|node_modules/\.bin/)(jest|vitest)\b(?:\s+run\b)?((?:\s+(?![|;&>]|\d?>)\S+)*)")
+SPEC_FILE = re.compile(r"\.(spec|test|e2e-spec)\.[cm]?[jt]sx?$")
+VALUE_FLAGS = {"-t", "--testNamePattern", "-c", "--config", "--maxWorkers", "-w", "--testTimeout", "--reporters", "--shard", "--outputFile", "--project", "--selectProjects"}
+PARALLEL_FLAGS = re.compile(r"(^|\s)(--maxWorkers[=\s]\S+|-w\s*\S+|-i|--runInBand)(\s|$)")
+MAX_SPECS = 12
+
+
+def changed_files(repo):
+    """Files the branch changed against the default branch, plus uncommitted and untracked ones, relative to the repo root."""
+    def git(*a):
+        r = subprocess.run(["git", "-C", repo, *a], capture_output=True, text=True, timeout=20)
+        return r.stdout.split("\n") if r.returncode == 0 else []
+    base = (git("merge-base", f"origin/{default_branch(repo)}", "HEAD") or [""])[0].strip()
+    files = git("diff", "--name-only", base) if base else []
+    files += git("ls-files", "--others", "--exclude-standard")
+    return {f for f in files if f}
+
+
+def test_run_problem(cmd, cwd):
+    """Why a worker's jest or vitest run is refused, or None. A worker runs only the spec files its change affects, named
+    one by one: a spec it changed, or one named after a source file it changed. A directory, a name prefix or a bare
+    `-t` filter runs whole suites, and several workers doing that at once take every core on the machine."""
+    m = TEST_RUNNER.search(cmd)
+    if not m:
+        return None
+    cds = re.findall(r"\bcd\s+(\S+)", cmd[:m.start()])
+    repo = os.path.expanduser(cds[-1]) if cds else (cwd or ".")
+    if not os.path.isabs(repo):
+        repo = os.path.join(cwd or ".", repo)
+    try:
+        tokens = shlex.split(m.group(2))
+    except ValueError:
+        tokens = m.group(2).split()
+    paths, skip = [], False
+    for t in tokens:
+        if skip:
+            skip = False
+        elif t.startswith("-"):
+            skip = t in VALUE_FLAGS
+        else:
+            paths.append(t)
+    root = subprocess.run(["git", "-C", repo, "rev-parse", "--show-toplevel"], capture_output=True, text=True).stdout.strip() or repo
+    rel = lambda p: os.path.relpath(os.path.realpath(os.path.join(repo, p)), os.path.realpath(root))
+    if not paths:
+        return f"`{m.group(1)}` with no spec files runs the whole suite. Name each spec file your change affects."
+    bad = [p for p in paths if "$" in p or not SPEC_FILE.search(p) or not os.path.isfile(os.path.join(repo, p))]
+    if bad:
+        return (f"These aren't spec files: {', '.join(bad)}. A directory, a name prefix or a variable runs every spec that "
+                "matches it. Name each spec file by its full path.")
+    changed = changed_files(root)
+    stems = {re.sub(r"\.[cm]?[jt]sx?$", "", f) for f in changed}
+    needed = lambda f: f in changed or ".lab." in f or any(f.startswith(s + ".") for s in stems)
+    unneeded = [p for p in paths if not needed(rel(p))]
+    if unneeded:
+        return (f"These specs test nothing your branch changed: {', '.join(unneeded)}. Run the specs you changed and the ones "
+                "named after the source files you changed. CI runs the rest.")
+    if len(paths) > MAX_SPECS:
+        return f"That's {len(paths)} spec files in one run. Run at most {MAX_SPECS}: the ones that cover what you just changed."
+    if len(paths) > 1 and not PARALLEL_FLAGS.search(m.group(2)):
+        return "Add `--maxWorkers=2` to a run of several spec files, so parallel workers don't take every core."
+    return None
 
 
 def ensure_events():

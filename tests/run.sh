@@ -218,6 +218,21 @@ expect "separateReason lets it through" "$(dup "{\"repo\":\"o/r\",\"units\":[$OL
 expect "a merged PR for the ticket doesn't count" "$(dup "{\"repo\":\"o/r\",\"units\":[{\"id\":\"ui\",\"pr\":5,\"branch\":\"me/gtm-17-a\",\"status\":\"merged\"},{\"id\":\"ui2\",\"branch\":\"me/gtm-17-b\"}]}")" ""
 expect "another repo's PR for the ticket doesn't count" "$(dup "{\"repo\":\"o/r\",\"units\":[{\"id\":\"api\",\"pr\":5,\"repo\":\"o/api\",\"branch\":\"me/gtm-17-a\",\"status\":\"open\"},{\"id\":\"ui2\",\"branch\":\"me/gtm-17-b\"}]}")" ""
 
+# Workers run only the specs their change affects, named one by one.
+R="$T/specs"; git init -q -b master "$R"; rg() { git -C "$R" -c user.email=t@example.com -c user.name=t -c commit.gpgsign=false "$@"; }
+mkdir -p "$R/lib"; for f in a.ts a.spec.ts a.extra.spec.ts b.ts b.spec.ts; do echo x > "$R/lib/$f"; done
+rg add -A; rg commit -qm base; rg update-ref refs/remotes/origin/master HEAD; rg symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/master
+rg checkout -qb me/a; echo y >> "$R/lib/a.ts"; rg commit -qam a
+jt() { check "$1" "$2" role-gate.py "$(pre pr-worker Bash "{\"command\":\"cd $R && pnpm jest --forceExit $3 2>&1 | tail\"}")"; }
+jt "jest on a directory" deny "lib"
+jt "jest on a name prefix" deny "lib/a"
+jt "jest with only a name filter" deny "-t 'loads'"
+jt "jest on a spec named after a changed file" allow "lib/a.spec.ts -t 'loads'"
+jt "jest on two affected specs without a worker cap" deny "lib/a.spec.ts lib/a.extra.spec.ts"
+jt "jest on two affected specs with a worker cap" allow "--maxWorkers=2 lib/a.spec.ts lib/a.extra.spec.ts"
+jt "jest on a spec the branch doesn't touch" deny "lib/b.spec.ts"
+check "grep that mentions jest" allow role-gate.py "$(pre pr-worker Bash "{\"command\":\"ls node_modules/.bin | grep -E '^(tsx|jest)$'\"}")"
+
 # PR size: refused at create and ready, never at push, and only the lead's recorded sizeReason lets one through.
 sz() { python3 -c 'import sys, json; sys.path.insert(0, sys.argv[1]); import lead_lib; print(lead_lib.size_problem(sys.argv[2], "o/r", sys.argv[3], json.loads(sys.argv[4])) is not None)' "$H" "$LD" "$@"; }
 expect "PR over the size limit" "$(sz big '[["src/a.ts", 900], ["src/a.spec.ts", 400]]')" True

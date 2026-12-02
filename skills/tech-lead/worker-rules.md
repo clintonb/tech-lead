@@ -7,6 +7,7 @@ If `~/.claude/tech-lead/worker-rules.md` exists, read it too. Its rules add to t
 ## Build
 
 - ★ Code, typecheck, lint, format, specs, commits, rebases and pushes happen in a local git worktree.
+- Run only the specs your change affects: the ones you changed and the ones named after source files you changed. Name each file by its full path, and add `--maxWorkers=2` when you run more than one. Other workers share the machine's cores, and CI runs the rest. A hook refuses directories, name prefixes and specs your branch doesn't touch.
 - Fixes land as new commits. GitHub restacks a stacked PR itself when the PR below merges, so rebase your PR only when it conflicts with its base or the owner asks for that PR by number. A rebase you weren't asked for reruns CI on every PR above it and cancels a queued merge. ready-push refuses one.
 - Read the repo's conventions before you write code: its `CLAUDE.md`, `AGENTS.md` and rules files, and any your brief names. Follow them over habit, for example on test layout and where a spec lives.
 - Implement the behavior bullets in your brief. Old code may show you edge cases. Never port it function by function.

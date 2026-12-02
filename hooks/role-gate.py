@@ -87,6 +87,9 @@ def main():
 
     if GIT_PUSH.search(cmd) and "ready-push.sh" not in cmd:
         return lead_lib.deny(f"Push only through `{lead_lib.BIN}/ready-push.sh <repo> <lead-dir> [--force-with-lease]`. It runs the static checks and the base gate first.")
+    tests = lead_lib.test_run_problem(cmd, payload.get("cwd"))
+    if tests:
+        return lead_lib.deny(tests)
     if rounds_gate(payload, cmd):
         return
     if PR_RETITLE.search(cmd):
