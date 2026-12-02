@@ -135,6 +135,14 @@ A gate that refuses one action refuses only that action. Read its message and ta
 
 The worker runs `prose-check.py --title "<title>" --body-file <file>` on its exact text, passing the body file by its literal path. The judge checks the text against the PR writing standard. Depending on the `prose_gate` setting, a hook refuses `gh pr create` and any title or body edit until that exact text has passed. You don't approve PR prose yourself.
 
+After a PR opens, you own its title and body, and workers can't edit them. When the owner says the text is wrong, fix it yourself in that turn:
+1. Re-read the live title and body with `gh pr view`. Never overwrite text the owner edited.
+2. Write the new text from the PR's current diff, from scratch.
+3. Run `prose-check.py` on it.
+4. Apply it with `gh pr edit --body-file <literal path>`.
+5. Read it back with `gh pr view` before you say it's fixed.
+Never route a text fix to a worker: it may be busy for many minutes. When a worker's push changes what the PR does, the worker sends you new text, and you apply it the same way.
+
 ## Rotation
 
 After the third compaction in one session while units are still open, or at a milestone boundary, write a handoff into the lead directory. Then tell the owner to start a fresh lead with `/tech-lead:lead <project>` in a new session. The fresh lead inherits the directives and state from files. A project whose last units are merging doesn't rotate.

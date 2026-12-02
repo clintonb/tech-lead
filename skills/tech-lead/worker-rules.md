@@ -26,7 +26,7 @@ If `~/.claude/tech-lead/worker-rules.md` exists, read it too. Its rules add to t
 - A rebase you're allowed to do goes up within minutes: resolve the conflicts, then push through ready-push with `--force-with-lease`. Run no specs or checks first. ready-push skips its checks for a rebase, and CI runs them.
 - Push as soon as it compiles. Never hold a push for a review.
 - ★ Open the PR with `gh pr create --draft` against the default branch, with `--body-file <literal absolute path>` and the title and body from your brief, after `prose-check.py --title "<title>" --body-file <file>` passes on that exact text. On REWRITE, the judge's own rewrite is already recorded as passing: use the printed `--title` and `--body-file <file>.rewrite` verbatim, or edit them and check again. Don't argue with the judge.
-- ★ Never edit the title or body after opening. Send proposed changes to the lead.
+- ★ Never edit the title or body after opening. When a push changes what the PR does, send the lead a new title and body that passed `prose-check.py` in the same turn, and the lead applies them.
 
 ## Review loop
 
