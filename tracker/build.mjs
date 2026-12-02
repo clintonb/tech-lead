@@ -19,6 +19,11 @@ const FAST_MS = 60 * 1000;
 const SLOW_MS = 5 * 60 * 1000;
 const QUIET_TICKS = 5;
 const WAKE_CHECK_MS = 15 * 1000;
+// An event wakes the watcher at most this often, so a burst of CI events costs one rebuild.
+const EVENT_MIN_GAP_MS = 60 * 1000;
+// Kinds that can change a PR's state. Commit status events carry no PR and arrive by the hundred per push; the
+// check_suite completion covers them.
+const WAKE_KINDS = new Set(['pull_request', 'pull_request_review', 'pull_request_review_comment', 'pull_request_review_thread', 'issue_comment', 'check_suite']);
 // With the event monitor receiving every repo of the lead, a tick runs on their events, and this often regardless.
 const EVENT_SAFETY_MS = 15 * 60 * 1000;
 // With nothing to watch for, a watcher exits rather than spend the shared budget. The lead's hooks start it again.
@@ -253,6 +258,9 @@ function watch(dir) {
       }
     }
     const repos = leadRepos(dir);
+    const own = leadPrs(dir);
+    const tickedAt = Date.now();
+    let pending = false;
     const forwarded = forwardedRepos();
     const evented = limited === 0 && repos.size && forwarded && [...repos].every((r) => forwarded.has(r));
     const due = Date.now() + (evented ? EVENT_SAFETY_MS : delay);
@@ -263,7 +271,8 @@ function watch(dir) {
       const events = size !== offset ? readEvents(offset, size) : [];
       offset = size;
       try { routeEvents(dir, events); } catch (e) { log(`event routing failed: ${e.message.split('\n')[0]}`); }
-      const event = evented && (events === null || events.some((e) => repos.has(e.repo)));
+      pending ||= events === null || events.some((e) => WAKE_KINDS.has(e.kind) && own.has(`${e.repo}#${e.pr}`));
+      const event = evented && pending && Date.now() - tickedAt >= EVENT_MIN_GAP_MS;
       if (Date.now() >= due || stateMtime() !== since || event) { tick(); } else { setTimeout(wait, Math.min(WAKE_CHECK_MS, due - Date.now())); }
     };
     setTimeout(wait, Math.min(WAKE_CHECK_MS, delay));
@@ -274,6 +283,11 @@ function watch(dir) {
 function leadRepos(dir) {
   const s = readJson(join(dir, 'state.json'), {});
   return new Set([s.repo, ...(s.units ?? []).map((u) => u.repo)].filter((r) => typeof r === 'string' && r.includes('/')));
+}
+
+function leadPrs(dir) {
+  const s = readJson(join(dir, 'state.json'), {});
+  return new Set((s.units ?? []).filter((u) => u.pr && !['merged', 'dropped'].includes(u.status)).map((u) => `${unitRepo(s, u)}#${u.pr}`));
 }
 
 const eventsSize = () => { try { return statSync(EVENTS).size; } catch { return 0; } };
