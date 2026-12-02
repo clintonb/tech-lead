@@ -43,6 +43,14 @@ if run "git fetch --quiet origin $(printf %q "$BRANCH")" 2>/dev/null && ! run "g
     && ! run "git merge-tree --write-tree origin/$(printf %q "$BASE") origin/$(printf %q "$BRANCH")" >/dev/null 2>&1; then
     MERGEABLE=CONFLICTING
   fi
+  # A child that conflicts with the default branch can only be fixed once this parent sits on it, so that counts too.
+  if [[ "$MERGEABLE" != CONFLICTING ]]; then
+    for KID in $(gh pr list --repo "$GH_REPO" --base "$BRANCH" --state open --json headRefName --jq '.[].headRefName' 2>/dev/null; LIB 'print("\n".join(u.get("branch") for u in (lead_lib.load_state(sys.argv[2]) or {}).get("units", []) if u.get("stackOn") == sys.argv[3] and u.get("branch") and u.get("status") not in ("merged", "dropped", "closed")))' "$LEAD_DIR" "$BRANCH"); do
+      if run "git fetch --quiet origin $(printf %q "$KID")" 2>/dev/null && ! run "git merge-tree --write-tree origin/$(printf %q "$DEFAULT") origin/$(printf %q "$KID")" >/dev/null 2>&1; then
+        MERGEABLE=CONFLICTING; break
+      fi
+    done
+  fi
   CHILDREN=$( { gh pr list --repo "$GH_REPO" --base "$BRANCH" --state open --json number --jq '.[] | "#\(.number)"' 2>/dev/null || true; LIB 'print("\n".join(u.get("branch") for u in (lead_lib.load_state(sys.argv[2]) or {}).get("units", []) if u.get("stackOn") == sys.argv[3] and u.get("status") not in ("merged", "dropped", "closed")))' "$LEAD_DIR" "$BRANCH"; } | grep . | sort -u | paste -sd, - || true)
   WHY=$(LIB 'print(lead_lib.rewrite_problem(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6], [c for c in sys.argv[7].split(",") if c], sys.argv[8] == "CONFLICTING") or "")' "$LEAD_DIR" "$BRANCH" "$PR_NUM" "$BASE" "$DEFAULT" "$CHILDREN" "$MERGEABLE")
   [[ -z "$WHY" ]] || fail "$WHY."

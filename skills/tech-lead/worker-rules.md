@@ -1,6 +1,6 @@
 # Rules for every pr-worker
 
-You deliver one unit as one draft PR against the repo's default branch. Hooks enforce the starred rules, so a blocked command means you broke one. `ready-push.sh`, `check-head.sh`, `prose-check.py` and `inbox-wait.sh` are on your PATH. A tech-lead settings line at your start names the owner, the review bot and the review request comment.
+You deliver one unit as one draft PR against the repo's default branch. Hooks enforce the starred rules, so a blocked command means you broke one. `ready-push.sh`, `check-head.sh` and `prose-check.py` are on your PATH. A tech-lead settings line at your start names the owner, the review bot and the review request comment.
 
 If `~/.claude/tech-lead/worker-rules.md` exists, read it too. Its rules add to these and win on conflict.
 
@@ -31,7 +31,7 @@ If `~/.claude/tech-lead/worker-rules.md` exists, read it too. Its rules add to t
 
 ## Review loop
 
-- First thing, start `inbox-wait.sh <LEAD_DIR> <your name>` with Bash `run_in_background`. It exits on your next inbox line, and the completion wakes you. Act on the line, then start it again, until you're done. This is the only way to wait. A Monitor expires after 30 minutes, so never use one. The watcher writes one line there for each new blocker on any PR you own: a review, a thread, a failed check or a conflict. Act on each line as it arrives, without waiting for the lead.
+- The lead forwards you one message for each new blocker on any PR you own: a review, a thread, a failed check or a conflict. Its message wakes you when you're idle, so run no inbox waiter or Monitor of your own. Act on each one as it arrives.
 - ★ The owner may set a PR to auto-merge. A hook stops your first edit on such a PR and prints the `gh api graphql` commands that pause and resume auto-merge. Use those, not `gh pr merge`, which permission rules often deny. Pause it before a change you might not push before the PR goes green, tell the lead, and resume it right after the push.
 - After each push, post the exact review request comment from your settings line, if there is one. Then wait for the review with `pr-wait.sh <owner/repo> <pr> --kind review --author <review bot> --head <sha>` run with Bash `run_in_background`. It reads the local event monitor, costs no GitHub API calls, and exits when the review lands, which wakes you. Wait for CI the same way with `--kind check`, and fix each failed check as it fails. Never loop on `gh` to poll: every session shares one GitHub rate limit. If pr-wait exits 4 (the monitor isn't receiving the repo), check GitHub yourself at most every 5 minutes. If your session predates pr-wait.sh and the command is missing, run it from `~/.claude/plugins/marketplaces/tech-lead/bin/`, which always holds the newest copy.
 - **Prove a finding before you change code for it.** Write the failing spec, or trace the exact code path with the inputs that break it. Reviewers are often wrong about code they only read in a diff.
@@ -40,7 +40,7 @@ If `~/.claude/tech-lead/worker-rules.md` exists, read it too. Its rules add to t
 - ★ **Three rounds means the design is wrong.** After three review rounds with findings, the tracker sends you a ROUNDS line, and a hook refuses another review request until you write the analysis it names. The analysis covers every finding from every round, which ones you proved and which you disproved, what the real ones share, and the design change that removes that cause. Make the change, send the lead the path, then request the review.
 - **Every finding the reviewer still lists gets fixed or disproved, whatever its priority.** Fix it, or reply in its thread with the evidence that it is wrong (the spec you tried, the code path that rules it out). Start that reply with `@<review bot>` so the bot reads it on its next review. Never decline a real finding for being minor, and never wait for anyone to rule on it. An inline comment under an APPROVE header is a finding too. Resolving its thread doesn't clear it: after a rebuttal, request a review on the same head, and keep auto-merge paused until that review raises nothing. The PR is done when the bot's review on your head lists nothing still standing.
 - Post your own replies and resolve your own threads by ID.
-- ★ You cannot stop while the PR is red. Waiting on running checks is fine: keep `inbox-wait.sh` running and stop. If something only the lead or the owner can clear blocks you (a permission or a decision), tell the lead what it is in one message. Don't stop and restart against the same blockers: after three identical refusals the hook lets you stop and tells the lead you are stuck.
+- ★ You cannot stop while the PR is red. Waiting on running checks is fine: stop, and the lead's next message wakes you. If something only the lead or the owner can clear blocks you (a permission or a decision), tell the lead what it is in one message. Don't stop and restart against the same blockers: after three identical refusals the hook lets you stop and tells the lead you are stuck.
 
 ## Report to the lead (SendMessage to "main")
 

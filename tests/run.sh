@@ -299,6 +299,9 @@ g reset -q --hard origin/me/c; commit c2.txt c2
 expect "ready-push passes a new commit on a stacked child" "$(rp | grep -c 'gates passed')" 1
 g checkout -q me/p; g reset -q --hard origin/me/p; g commit -q --amend -m "p2 again"
 expect "ready-push refuses rewriting a parent with a child on top" "$(rp | grep -c 'the base of me/c')" 1
+g checkout -q master; echo other > "$W/c.txt"; g add c.txt; g commit -qm "master c"; g push -q origin master; g checkout -q me/p
+expect "ready-push allows rewriting a parent whose child conflicts with master" "$(rp | grep -c 'gates passed')" 1
+g checkout -q master; g reset -q --hard HEAD~1; g push -qf origin master; g checkout -q me/p
 g checkout -q -b me/solo origin/master; commit s.txt s; g push -q origin me/solo; g commit -q --amend -m "s amended"
 expect "ready-push allows rewriting a PR outside any stack" "$(rp | grep -c 'gates passed')" 1
 g checkout -q me/c
@@ -417,10 +420,12 @@ const p = { key: "1", label: "#1", url: "u", state: "red", head: "h", owner: "w"
 const due = m.notify(e.D, { inProgress: [p], awaiting: [], autoMerging: [], orphans: [], state: JSON.parse((await import("node:fs")).readFileSync(e.D + "/state.json", "utf8")) });
 console.log(Number.isFinite(due) ? "due" : "none");'; rm -f "$SD/notify-state.json"; }
 stale 40 "tests failed: shard 8" >/dev/null
+expect "a live owner's blocker goes to the lead's inbox for forwarding" "$(grep -c 'FOR w: #1 u is red' "$SD/inbox/lead.log") $(ls "$SD/inbox" | grep -vc '^lead.log$')" "1 0"
+expect "a worker's inbox-wait exits at once" "$(timeout 5 bash "$ROOT/bin/inbox-wait.sh" "$SD" w | grep -c 'workers run no waiter')" 1
 expect "a check failed since a push 40 min ago is STALE at once" "$(grep -c '^.* STALE #1' "$SD/inbox/lead.log")" 1
 rm -rf "$SD/inbox"
 expect "a fresh check failure isn't STALE yet, but has a deadline" "$(stale 5 "tests failed: shard 8") $(cat "$SD/inbox/lead.log" 2>/dev/null | grep -c STALE)" "due 0"
-expect "an old head's new review finding isn't STALE at once" "$(stale 40 "vori-swift review lists 1 finding" >/dev/null; grep -c STALE "$SD/inbox/lead.log" 2>/dev/null || echo 0)" 0
+expect "an old head's new review finding isn't STALE at once" "$(stale 40 "vori-swift review lists 1 finding" >/dev/null; grep -c STALE "$SD/inbox/lead.log" 2>/dev/null || true)" 0
 
 # Reviews and failed checks reach an inbox from the event log alone, with no GitHub call.
 RD="$T/route"; mkdir -p "$RD"

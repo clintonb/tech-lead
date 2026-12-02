@@ -40,13 +40,13 @@ Your lead directory is `~/.claude/leads/<project>/`, whichever config dir the se
 
 The tracker watcher (`build.mjs <lead-dir> --watch`) checks GitHub every minute while the board is changing and every five minutes when it is quiet. It backs off while GitHub rate-limits the account. It pauses when no worker is running, no PR needs action or has checks running, and you have been idle for 15 minutes. Your next turn starts it again.
 
-It writes each new blocker to `<lead-dir>/inbox/<owner>.log`. Lines for you go to `inbox/lead.log`:
+It writes every line to `<lead-dir>/inbox/lead.log`, the only inbox anyone watches. A line that starts `FOR <owner>:` is for that PR's worker. Forward the rest of the line to the worker with SendMessage, word for word, in the turn it arrives. Don't read logs or fix anything first. Your message wakes the worker if it's idle. The other lines are for you:
 
 - `ORPHAN`: a blocker on a PR whose owner isn't running.
 - `READY`: a PR just turned yellow or green, once per head.
 - `STALE`, `ROUNDS`, `OVERLOADED`, `STUCK`, `CLOSED` and `SHUTDOWN`, covered below.
 
-Watch the inbox with `inbox-wait.sh <lead-dir>`, run with Bash `run_in_background`. It exits on the next line, and the completion wakes you. Act on the lines, then start it again. This is the only way to wait, for you and for workers. A Monitor expires after 30 minutes, so never use one. A Stop hook won't let you go idle without the waiter running, unless the project is closed.
+Watch the inbox with `inbox-wait.sh <lead-dir>`, run with Bash `run_in_background`. It exits on the next line, and the completion wakes you. Act on the lines, then start it again. It is the only waiter: workers have none, because your forwarded messages wake them. A Monitor expires after 30 minutes, so never use one. A Stop hook won't let you go idle without the waiter running, unless the project is closed.
 
 ## Organize the work
 

@@ -336,8 +336,8 @@ export function routeEvents(dir, events) {
   mkdirSync(inbox, { recursive: true });
   const at = new Date().toISOString();
   for (const [unit, line] of lines) {
-    const who = unit.owner && live.has(unit.owner) ? unit.owner : 'lead';
-    appendFileSync(join(inbox, `${who}.log`), `${at} ${line}${who === 'lead' ? ` (owner ${unit.owner ?? 'none'} is not running)` : ''}\n`);
+    const owned = unit.owner && live.has(unit.owner);
+    appendFileSync(join(inbox, 'lead.log'), `${at} ${owned ? forOwner(unit.owner, line) : `${line} (owner ${unit.owner ?? 'none'} is not running)`}\n`);
   }
 }
 
@@ -363,6 +363,10 @@ function rateLimitWait(attempt) {
   }
 }
 
+// Every line goes to the lead's inbox, which is the only one watched. A line for a PR's owner names it, and the lead
+// forwards it to that owner with SendMessage, which wakes an idle worker.
+const forOwner = (owner, line) => `FOR ${owner}: ${line}`;
+
 export function notify(dir, view) {
   let staleDue = Infinity;
   const statePath = join(dir, 'notify-state.json');
@@ -371,7 +375,7 @@ export function notify(dir, view) {
   const inbox = join(dir, 'inbox');
   mkdirSync(inbox, { recursive: true });
   const at = new Date().toISOString();
-  const send = (who, line) => appendFileSync(join(inbox, `${who}.log`), `${at} ${line}\n`);
+  const send = (who, line) => appendFileSync(join(inbox, 'lead.log'), `${at} ${who === 'lead' ? line : forOwner(who, line)}\n`);
   for (const p of [...view.inProgress, ...view.awaiting, ...view.autoMerging]) {
     if (p.paused) { continue; }
     const sig = p.state === 'red' ? `${p.head} ${[...p.actions].sort().join(' | ')}` : p.state;
@@ -403,8 +407,8 @@ export function notify(dir, view) {
       next[`rounds:${p.key}`] = String(p.reviewRounds);
       if (prev[`rounds:${p.key}`] !== next[`rounds:${p.key}`]) {
         const line = `ROUNDS ${p.label} ${p.url} has had ${p.reviewRounds} review rounds with findings. Stop fixing findings one at a time. Prove each one real or decline it with evidence, find what they have in common, and change the design so that cause is gone. Write the analysis to ${join(dir, 'rounds', `${p.number}-${p.reviewRounds}.md`)} before requesting another review. A hook refuses the request until it exists.`;
-        if (p.owner && p.ownerLive) { send(p.owner, line); }
-        send('lead', `${line} (owner ${p.owner ?? 'none'}) Read the analysis when it lands. If the cause is the unit's design, re-brief the owner rather than routing more findings.`);
+        const lead = 'Lead: read the analysis when it lands. If the cause is the unit\'s design, re-brief the owner rather than routing more findings.';
+        send(p.owner && p.ownerLive ? p.owner : 'lead', `${line} (owner ${p.owner ?? 'none'}) ${lead}`);
       }
     }
     if (prev[p.key] === sig) { continue; }
@@ -434,9 +438,8 @@ export function notify(dir, view) {
     const unit = state.units.find((u) => u.pr && prKey(state, unitRepo(state, u), u.pr) === key);
     if (HOLD.includes(unit?.status)) { continue; }
     const line = `CLOSED ${labelOfKey(key)} is merged or closed. Stop all work on it, and never report it as ready.`;
-    send('lead', line);
+    send(unit?.owner ?? 'lead', line);
     if (unit?.owner) {
-      send(unit.owner, line);
       const stillOwns = view.state.units.some((u) => u.owner === unit.owner && u !== unit && !['merged', 'dropped', ...HOLD].includes(u.status));
       if (!stillOwns) { send('lead', `SHUTDOWN ${unit.owner} has no open PRs left. Stop it with TaskStop, or send SendMessage with message {"type": "shutdown_request", "reason": "<why>"}.`); }
     }
