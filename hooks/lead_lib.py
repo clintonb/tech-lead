@@ -300,6 +300,26 @@ def stack_problem(d, branch, base=None):
     return None
 
 
+TICKET = re.compile(r"(?<![a-z])([a-z]{2,10}-\d+)(?!\d)", re.I)
+LIVE = ("open", "blocked", "paused")
+
+
+def duplicate_of(state, unit):
+    """The live unit with an open PR that shares `unit`'s ticket and repo, when `unit` has no PR of its own and the lead
+    recorded no `separateReason`. A second unit for one ticket usually means a PR was abandoned and its work redone."""
+    m = TICKET.search((unit.get("branch") or "").split("/")[-1])
+    if unit.get("pr") or not m or str(unit.get("separateReason") or "").strip():
+        return None
+    repo = unit.get("repo") or state.get("repo")
+    for other in state.get("units", []):
+        if other is unit or not other.get("pr") or other.get("status") not in LIVE:
+            continue
+        o = TICKET.search((other.get("branch") or "").split("/")[-1])
+        if o and o.group(1).lower() == m.group(1).lower() and (other.get("repo") or state.get("repo")) == repo:
+            return other
+    return None
+
+
 REBASE_ORDER = re.compile(r"\b(re-?base|restack)\w*", re.I)
 
 

@@ -210,6 +210,14 @@ if grep -q "SETUP NEEDED" <<<"$NOCFG"; then PASS=$((PASS+1)); echo "ok   unconfi
 OTHER=$(printf '%s' '{"hook_event_name":"SessionStart","source":"startup","agent_type":"tech-lead","cwd":"/tmp"}' | env -u CLAUDE_PLUGIN_OPTION_OWNER_NAME CLAUDE_CONFIG_DIR="$T/other-config" python3 "$H/lead-session.py")
 if ! grep -q "SETUP NEEDED" <<<"$OTHER" && grep -q "$LD" <<<"$OTHER"; then PASS=$((PASS+1)); echo "ok   another config dir finds the same lead and settings"; else FAILN=$((FAILN+1)); echo "FAIL config dir split: ${OTHER:0:300}"; fi
 
+# A second unit for a ticket that already has an open PR is refused until the lead says how it differs.
+dup() { python3 -c 'import sys, json; sys.path.insert(0, sys.argv[1]); import lead_lib; s = json.loads(sys.argv[2]); d = lead_lib.duplicate_of(s, s["units"][-1]); print(d["id"] if d else "")' "$H" "$1"; }
+OLD='{"id":"ui","pr":5,"branch":"me/gtm-17-recaptcha","status":"open"}'
+expect "new unit for a ticket with an open PR" "$(dup "{\"repo\":\"o/r\",\"units\":[$OLD,{\"id\":\"ui2\",\"branch\":\"me/gtm-17-bot-check\"}]}")" ui
+expect "separateReason lets it through" "$(dup "{\"repo\":\"o/r\",\"units\":[$OLD,{\"id\":\"ui2\",\"branch\":\"me/gtm-17-deploy\",\"separateReason\":\"Deploy config only.\"}]}")" ""
+expect "a merged PR for the ticket doesn't count" "$(dup "{\"repo\":\"o/r\",\"units\":[{\"id\":\"ui\",\"pr\":5,\"branch\":\"me/gtm-17-a\",\"status\":\"merged\"},{\"id\":\"ui2\",\"branch\":\"me/gtm-17-b\"}]}")" ""
+expect "another repo's PR for the ticket doesn't count" "$(dup "{\"repo\":\"o/r\",\"units\":[{\"id\":\"api\",\"pr\":5,\"repo\":\"o/api\",\"branch\":\"me/gtm-17-a\",\"status\":\"open\"},{\"id\":\"ui2\",\"branch\":\"me/gtm-17-b\"}]}")" ""
+
 # PR size: refused at create and ready, never at push, and only the lead's recorded sizeReason lets one through.
 sz() { python3 -c 'import sys, json; sys.path.insert(0, sys.argv[1]); import lead_lib; print(lead_lib.size_problem(sys.argv[2], "o/r", sys.argv[3], json.loads(sys.argv[4])) is not None)' "$H" "$LD" "$@"; }
 expect "PR over the size limit" "$(sz big '[["src/a.ts", 900], ["src/a.spec.ts", 400]]')" True

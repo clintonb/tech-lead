@@ -41,6 +41,12 @@ def main():
     lines = len(brief.strip().splitlines())
     if lines > MAX_BRIEF_LINES:
         return lead_lib.deny(f"The brief is {lines} lines; the limit is {MAX_BRIEF_LINES}. State the behavior in five bullets and link the shared rules file instead of inlining them.")
+    dup = lead_lib.duplicate_of(state, unit)
+    if dup:
+        return lead_lib.deny(
+            f"Unit `{unit_id}` has no PR, but #{dup['pr']} (unit `{dup['id']}`, {dup.get('title') or dup.get('branch')}) is open for the same ticket. "
+            f"Finish the work on #{dup['pr']}: re-brief `{dup['id']}` with the new scope, and keep what its code already does. "
+            f"If `{unit_id}` is separate work, set its `separateReason` in state.json to one sentence on how it differs from #{dup['pr']}.")
     stack = STACK_HINT.search(brief)
     if (stack or unit.get("stackOn")) and not lead_lib.stack_allowed(dir_, unit.get("branch", "")):
         why = lead_lib.stack_problem(dir_, unit.get("branch", ""))

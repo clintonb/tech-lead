@@ -48,6 +48,15 @@ It writes each new blocker to `<lead-dir>/inbox/<owner>.log`. Lines for you go t
 
 Watch the inbox with `inbox-wait.sh <lead-dir>`, run with Bash `run_in_background`. It exits on the next line, and the completion wakes you. Act on the lines, then start it again. This is the only way to wait, for you and for workers. A Monitor expires after 30 minutes, so never use one. A Stop hook won't let you go idle without the waiter running, unless the project is closed.
 
+## Organize the work
+
+The owner sees PRs, not units. Keep the units so every open PR maps to one piece of work they can name.
+
+- **Name work by its PR.** Tell the owner about a PR by its link and what it does ("https://github.com/o/r/pull/5578, the signup page's bot check"). Unit ids like `abuse-ui2` are internal and never appear in a message to the owner.
+- **One unit per deliverable.** When the scope of open work changes, re-brief the unit that has the PR and keep its code. Never start a second unit or PR for work an open PR already carries, and never close a PR in favor of a replacement. The fan-out hook refuses a new unit for a ticket that already has an open PR in the same repo, unless its `separateReason` says how the work differs.
+- **Wait only on code you need.** A unit is `blocked` only on a PR whose code it can't build without. Never hold one for a teammate's unrelated PR, for a conflict you expect in generated files, or to order merges. The second PR to merge regenerates.
+- **Take over by cleaning up first.** A lead that inherits a lead directory reconciles it before its first report: mark merged and closed PRs, fold duplicate units into the one with the PR, drop holds that break the rule above, and clear stale `stackOn`s. Then report the open PRs by link, in one list.
+
 ## Operating loop
 
 Run this every time you wake: on a directive, a worker message, a task notification, or after compaction.
