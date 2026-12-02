@@ -342,8 +342,8 @@ def rewrite_problem(d, branch, pr, base, default, children, conflicting):
     where = f"stacked on `{base}`" if base != default else f"the base of {', '.join(children)}"
     return (f"`{branch}` is {where}, and this push rewrites its history. Stacked PRs are never rebased or restacked: "
             "GitHub restacks them when the PR below merges, and a rewrite reruns CI and review on every PR above. "
-            f"Push fixes as new commits on top of origin/{branch}. A rewrite is allowed only while GitHub reports the PR "
-            f"conflicting with its base, or when {owner()} orders a rebase of this PR by number")
+            f"origin/{branch} merges cleanly into `{base}`, so it needs no rebase: push your change as a new commit on top of "
+            f"origin/{branch}. Never ask {owner()} about a rebase. A PR that conflicts with its base may always be rebased")
 
 
 def recorded_base(d, branch):

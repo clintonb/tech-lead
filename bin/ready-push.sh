@@ -38,6 +38,11 @@ if run "git fetch --quiet origin $(printf %q "$BRANCH")" 2>/dev/null && ! run "g
   REWRITE=1
   PR_NUM=$(gh pr view "$BRANCH" --repo "$GH_REPO" --json number --jq .number 2>/dev/null || true)
   MERGEABLE=${READY_PUSH_MERGEABLE:-$(gh pr view "$BRANCH" --repo "$GH_REPO" --json mergeable --jq .mergeable 2>/dev/null || echo UNKNOWN)}
+  # GitHub can report UNKNOWN for a long time, so a conflict git finds between the pushed head and its base counts too.
+  if [[ "$MERGEABLE" != CONFLICTING ]] && run "git fetch --quiet origin $(printf %q "$BASE")" 2>/dev/null \
+    && ! run "git merge-tree --write-tree origin/$(printf %q "$BASE") origin/$(printf %q "$BRANCH")" >/dev/null 2>&1; then
+    MERGEABLE=CONFLICTING
+  fi
   CHILDREN=$( { gh pr list --repo "$GH_REPO" --base "$BRANCH" --state open --json number --jq '.[] | "#\(.number)"' 2>/dev/null || true; LIB 'print("\n".join(u.get("branch") for u in (lead_lib.load_state(sys.argv[2]) or {}).get("units", []) if u.get("stackOn") == sys.argv[3] and u.get("status") not in ("merged", "dropped", "closed")))' "$LEAD_DIR" "$BRANCH"; } | grep . | sort -u | paste -sd, - || true)
   WHY=$(LIB 'print(lead_lib.rewrite_problem(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6], [c for c in sys.argv[7].split(",") if c], sys.argv[8] == "CONFLICTING") or "")' "$LEAD_DIR" "$BRANCH" "$PR_NUM" "$BASE" "$DEFAULT" "$CHILDREN" "$MERGEABLE")
   [[ -z "$WHY" ]] || fail "$WHY."
