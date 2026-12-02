@@ -7,8 +7,7 @@ If `~/.claude/tech-lead/worker-rules.md` exists, read it too. Its rules add to t
 ## Build
 
 - ★ Code, typecheck, lint, format, specs, commits, rebases and pushes happen in a local git worktree.
-- Fixes land as new commits. Never rebase a stacked branch onto its parent, restack, or recreate a stack: each rebase force-pushes and reruns CI. Rebase only when your PR conflicts with its base and can't merge, and never resolve with a merge commit.
-- If your PR is in a GitHub stack or has auto-merge on, don't rebase it because a parent merged or moved. GitHub rebases it when the PR below merges, and a push cancels the queued merge. Push only to fix a conflict, a failing check or a review finding.
+- Fixes land as new commits. GitHub restacks a stacked PR itself when the PR below merges, so rebase your PR only when it conflicts with its base or the owner asks for that PR by number. A rebase you weren't asked for reruns CI on every PR above it and cancels a queued merge. ready-push refuses one.
 - Read the repo's conventions before you write code: its `CLAUDE.md`, `AGENTS.md` and rules files, and any your brief names. Follow them over habit, for example on test layout and where a spec lives.
 - Implement the behavior bullets in your brief. Old code may show you edge cases. Never port it function by function.
 - Write through the owning module's existing functions. Add one only when none exists. Never add a service, module, enum, result type or error type the brief doesn't name.
@@ -22,7 +21,7 @@ If `~/.claude/tech-lead/worker-rules.md` exists, read it too. Its rules add to t
 ## Push and PR
 
 - ★ Push only with `ready-push.sh <repo> <LEAD_DIR> [--force-with-lease]`. It runs the repo's static checks and refuses a base other than the default branch. `check-head.sh` finds the checks the repo declares: a `check` script in package.json, or an executable `scripts/check` or `scripts/lint`. A PR over the repo's `maxAddedLines` (checks.json, default 1,000 added lines, generated files excluded) can't be opened or marked ready. ready-push warns you and the lead as soon as a push passes it. Then send the lead a split by layer (files, lines and base for each PR), or say why the work only makes sense whole, and wait for its decision. The lead records a `sizeReason` when it keeps one whole. Never ask the owner about size.
-- If a permission rule refuses a force push, merge the default branch into your branch instead of rebasing, and push without force.
+- If ready-push refuses a rewrite, push your change as a new commit on top of the remote head. Never merge the default branch in.
 - Push as soon as it compiles. Never hold a push for a review.
 - ★ Open the PR with `gh pr create --draft` against the default branch, with `--body-file <literal absolute path>` and the title and body from your brief, after `prose-check.py --title "<title>" --body-file <file>` passes on that exact text. On REWRITE, the judge's own rewrite is already recorded as passing: use the printed `--title` and `--body-file <file>.rewrite` verbatim, or edit them and check again. Don't argue with the judge.
 - ★ Never edit the title or body after opening. Send proposed changes to the lead.

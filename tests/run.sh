@@ -235,6 +235,20 @@ conflicting() { REBASE_REPO_DIR="$W" M="$ROOT/tracker/rebase.mjs" D="$GL" BASE="
 expect "watcher never rebases a stacked PR" "$(conflicting me/p)" "[]"
 expect "watcher never rebases a PR in a GitHub stack" "$(EXTRA='{"stack":{"number":9}}' conflicting master)" "[]"
 expect "a stacked PR's head is untouched" "$(git -C "$W" ls-remote origin me/c | cut -f1)" "$CHILD_HEAD"
+# A push that rewrites a stacked PR's history is refused unless the PR conflicts or the owner ordered that rebase.
+g checkout -q me/c; g commit -q --amend -m "c amended"
+expect "ready-push refuses rewriting a stacked child" "$(rp | grep -c 'never rebased or restacked')" 1
+expect "ready-push allows rewriting a conflicting stacked child" "$(READY_PUSH_MERGEABLE=CONFLICTING rp | grep -c 'gates passed')" 1
+printf '\n### 2026-12-01 23:00 PST\nRebase me/c onto the new parent.\n' >> "$GL/directives.md"
+expect "ready-push allows a rebase the owner ordered by branch" "$(rp | grep -c 'gates passed')" 1
+rm "$GL/directives.md"
+g reset -q --hard origin/me/c; commit c2.txt c2
+expect "ready-push passes a new commit on a stacked child" "$(rp | grep -c 'gates passed')" 1
+g checkout -q me/p; g reset -q --hard origin/me/p; g commit -q --amend -m "p2 again"
+expect "ready-push refuses rewriting a parent with a child on top" "$(rp | grep -c 'the base of me/c')" 1
+g checkout -q -b me/solo origin/master; commit s.txt s; g push -q origin me/solo; g commit -q --amend -m "s amended"
+expect "ready-push allows rewriting a PR outside any stack" "$(rp | grep -c 'gates passed')" 1
+g checkout -q me/c
 
 python3 - "$LD/state.json" <<'PY'
 import json, sys

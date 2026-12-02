@@ -300,6 +300,31 @@ def stack_problem(d, branch, base=None):
     return None
 
 
+REBASE_ORDER = re.compile(r"\b(re-?base|restack)\w*", re.I)
+
+
+def rewrite_problem(d, branch, pr, base, default, children, conflicting):
+    """Why a history-rewriting push to `branch` is refused, or None. A PR in a stack, on a parent branch or with other
+    PRs on top, takes fixes as new commits: GitHub restacks it when the PR below merges, and a rewrite reruns CI and
+    review on every PR above. It may be rewritten only while it conflicts with its base, or when the owner's own
+    directive orders a rebase of that PR by number or branch."""
+    stacked = base != default or children
+    if not stacked or conflicting:
+        return None
+    names = [re.escape(branch)] + ([rf"(?:pull/|#)?{pr}"] if pr else [])
+    named = re.compile(rf"(?<![\w-])(?:{'|'.join(names)})(?![\w-])")
+    entries = numbered_directives(d)
+    gone = retired(entries)
+    for n, _, text in entries:
+        if n not in gone and not TRAINER_TEXT.search(text) and REBASE_ORDER.search(text) and named.search(text):
+            return None
+    where = f"stacked on `{base}`" if base != default else f"the base of {', '.join(children)}"
+    return (f"`{branch}` is {where}, and this push rewrites its history. Stacked PRs are never rebased or restacked: "
+            "GitHub restacks them when the PR below merges, and a rewrite reruns CI and review on every PR above. "
+            f"Push fixes as new commits on top of origin/{branch}. A rewrite is allowed only while GitHub reports the PR "
+            f"conflicting with its base, or when {owner()} orders a rebase of this PR by number")
+
+
 def recorded_base(d, branch):
     """The branch state.json says `branch` stacks on, or None."""
     unit = next((u for u in (load_state(d) or {}).get("units", []) if u.get("branch") == branch), None)

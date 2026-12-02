@@ -32,6 +32,14 @@ if [[ "$BASE" != "$DEFAULT" ]]; then
   [[ -z "$WHY" ]] || fail "$BRANCH is stacked on $BASE, but $WHY. Ask the lead to record the stack, or rebase onto $DEFAULT and retarget."
   run "git fetch --quiet origin $BASE"
 fi
+# A push that rewrites the branch's history is refused for a PR in a stack, unless it conflicts or the owner ordered it.
+if run "git fetch --quiet origin $(printf %q "$BRANCH")" 2>/dev/null && ! run "git merge-base --is-ancestor origin/$(printf %q "$BRANCH") HEAD"; then
+  PR_NUM=$(gh pr view "$BRANCH" --repo "$GH_REPO" --json number --jq .number 2>/dev/null || true)
+  MERGEABLE=${READY_PUSH_MERGEABLE:-$(gh pr view "$BRANCH" --repo "$GH_REPO" --json mergeable --jq .mergeable 2>/dev/null || echo UNKNOWN)}
+  CHILDREN=$( { gh pr list --repo "$GH_REPO" --base "$BRANCH" --state open --json number --jq '.[] | "#\(.number)"' 2>/dev/null || true; LIB 'print("\n".join(u.get("branch") for u in (lead_lib.load_state(sys.argv[2]) or {}).get("units", []) if u.get("stackOn") == sys.argv[3] and u.get("status") not in ("merged", "dropped", "closed")))' "$LEAD_DIR" "$BRANCH"; } | grep . | sort -u | paste -sd, - || true)
+  WHY=$(LIB 'print(lead_lib.rewrite_problem(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6], [c for c in sys.argv[7].split(",") if c], sys.argv[8] == "CONFLICTING") or "")' "$LEAD_DIR" "$BRANCH" "$PR_NUM" "$BASE" "$DEFAULT" "$CHILDREN" "$MERGEABLE")
+  [[ -z "$WHY" ]] || fail "$WHY."
+fi
 # A base unit is what other units stack on, so it carries only the shared code they need (checks.json `basePaths`).
 STRAYS=$(run "git diff --name-only origin/$BASE...HEAD" | python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; print("\n".join(lead_lib.base_unit_strays(sys.argv[2], sys.argv[3], sys.argv[4], sys.stdin.read().split())))' "$HERE/../hooks" "$LEAD_DIR" "$BRANCH" "$GH_REPO")
 SCHEMA=$(run "git diff --name-only origin/$BASE...HEAD" | python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; print("\n".join(lead_lib.schema_outside_base(sys.argv[2], sys.argv[3], sys.argv[4], sys.stdin.read().split())))' "$HERE/../hooks" "$LEAD_DIR" "$BRANCH" "$GH_REPO")

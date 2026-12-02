@@ -92,10 +92,10 @@ Decide each unit's base before you brief it:
 
 Record every stack before the brief goes out: set `stackOn` to the parent unit's branch and `stackReason` to one sentence on what the unit uses from it. That record is the whole approval. Never ask the owner to allow a stack.
 
-**Leave stacks alone.** Every rebase force-pushes, reruns CI and costs money, so a stacked PR is never rebased to tidy it.
-- Fixes land as new commits on the branch. Never rebase a stacked PR onto its parent, restack children after a parent changes, or recreate a stack.
-- GitHub rebases each stacked PR itself when the PR below it merges. A PR in a GitHub stack or with auto-merge on belongs to GitHub: push to it only to fix a failing check or a review finding.
-- Rebase a PR only when it conflicts with its base and can't merge, and resolve by rebasing, never a merge commit. The watcher does this for PRs that aren't stacked.
+**Leave stacks alone.** GitHub's stacked PRs restack themselves when the PR below merges. That is the point of the feature, and every rebase reruns CI and costs money.
+- Rebase a stacked PR only when it conflicts with its base or the owner asks for it by number. ready-push refuses any other rewrite of a stacked PR.
+- A request covers the PRs it names. Never rebase the PRs below them to make way, or the PRs above to follow.
+- Fixes land as new commits. Resolve a conflict by rebasing, never with a merge commit.
 - A PR based on a branch with no open PR (a dropped or closed parent) turns red. Route it to the owning worker like any other blocker.
 - When you split a PR, close the old one, and clear `stackOn` once its parent merges.
 
