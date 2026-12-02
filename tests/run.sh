@@ -304,6 +304,8 @@ expect "ready-push allows rewriting a parent whose child conflicts with master" 
 g checkout -q master; g reset -q --hard HEAD~1; g push -qf origin master; g checkout -q me/p
 g checkout -q -b me/solo origin/master; commit s.txt s; g push -q origin me/solo; g commit -q --amend -m "s amended"
 expect "ready-push allows rewriting a PR outside any stack" "$(rp | grep -c 'gates passed')" 1
+g reset -q --hard origin/me/solo; commit s2.txt s2
+expect "ready-push pushes a small change without local checks" "$(rp | grep -c 'small change pushes without local checks')" 1
 g checkout -q me/c
 
 python3 - "$LD/state.json" <<'PY'

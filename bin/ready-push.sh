@@ -12,6 +12,7 @@ run() {
   bash -lc "cd $(printf %q "$REPO") && $1"
 }
 fail() { echo "ready-push: $*" >&2; exit 1; }
+SMALL_PUSH_LINES=20
 HERE=$(dirname "$(realpath "$0")")
 
 DEFAULT=$("$HERE/default-branch.sh" "$REPO")
@@ -64,10 +65,18 @@ $SCHEMA"
 $STRAYS"
 
 
-[[ -z "$DRY" ]] || { echo "ready-push: dry run, gates passed" >&2; exit 0; }
+# A small change on top of what's already pushed (a label, a heading, a one-line fix) goes up at once.
+SMALL=""
+if [[ -z "$REWRITE" ]] && run "git rev-parse -q --verify origin/$(printf %q "$BRANCH")" >/dev/null 2>&1; then
+  CHANGED=$(run "git diff --numstat origin/$(printf %q "$BRANCH") HEAD" | awk '{n += $1 + $2} END {print n + 0}')
+  (( CHANGED > SMALL_PUSH_LINES )) || SMALL=$CHANGED
+fi
+[[ -z "$DRY" ]] || { echo "ready-push: dry run, gates passed${SMALL:+, small change pushes without local checks}" >&2; exit 0; }
 FREE_KB=$(df -k "$REPO" | awk 'NR==2 {print $4}')
 if [[ -n "$REWRITE" ]]; then
   echo "ready-push: $BRANCH, base $BASE. A rebase changes no code of its own, so it pushes now and CI runs the checks." >&2
+elif [[ -n "$SMALL" ]]; then
+  echo "ready-push: $BRANCH, base $BASE. $SMALL changed lines since the last push, so it pushes now and CI runs the checks." >&2
 elif (( FREE_KB < 3 * 1024 * 1024 )); then
   echo "ready-push: under 3 GiB free, so the static checks can't run. Pushing without them. CI will run them." >&2
 else
