@@ -496,4 +496,21 @@ routeEvents('$RD', [
   { repo: 'o/r', pr: 7, kind: 'pull_request_review', action: 'submitted', actor: '$(gh api user --jq .login)', state: 'commented', body: 'my reply' },
 ]);" 2>/dev/null
 expect "an APPROVE review and a failed check route to the lead when the owner is gone" "$(cut -d' ' -f2 "$RD/inbox/lead.log" 2>/dev/null | tr '\n' ' ')" "REVIEW CHECK "
+# Heavy runs: the cube suite (node --test, one process per core) run twice beside a typecheck and a docker build hung the machine.
+export TECH_LEAD_TEST_PRESSURE=1
+mkdir -p "$T/cube"; echo '{"scripts":{"test":"node --test test/*.test.js","unit":"jest --maxWorkers=2"}}' > "$T/cube/package.json"
+HB() { python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":sys.argv[1]},"cwd":sys.argv[2]}))' "$1" "${2:-$T}"; }
+check "npm test whose script is an uncapped node --test is denied" deny heavy-run-gate.py "$(HB 'cd cube && npm test > /tmp/x.log 2>&1')"
+check "uncapped node --test is denied" deny heavy-run-gate.py "$(HB 'node --test test/*.test.js')"
+check "node --test capped at 2 is allowed" allow heavy-run-gate.py "$(HB 'node --test --test-concurrency=2 test/a.test.js')"
+check "node --test-concurrency=0 (unlimited) is denied" deny heavy-run-gate.py "$(HB 'node --test --test-concurrency=0 test/a.test.js')"
+check "suite, typecheck and docker build started together are denied" deny heavy-run-gate.py "$(HB '(cd cube && node --test --test-concurrency=2 t.test.js) & (pnpm typecheck > t.log) & (docker build -t x .) & wait')"
+check "jest over a directory with default workers is denied" deny heavy-run-gate.py "$(HB 'pnpm jest --forceExit shared/nest/libs/edge-agent/__tests__/')"
+check "jest with --maxWorkers=8 is denied" deny heavy-run-gate.py "$(HB 'pnpm jest --maxWorkers=8 a.spec.ts b.spec.ts')"
+check "jest on one spec file is allowed" allow heavy-run-gate.py "$(HB 'pnpm jest --forceExit shared/a/b.service.spec.ts')"
+check "jest on two spec files with --maxWorkers=2 is allowed" allow heavy-run-gate.py "$(HB 'pnpm jest --forceExit --maxWorkers=2 a.spec.ts b.spec.ts')"
+check "a package script with a capped runner is allowed" allow heavy-run-gate.py "$(HB 'cd cube && npm run unit')"
+check "git commands are allowed" allow heavy-run-gate.py "$(HB 'git fetch origin & git status')"
+TECH_LEAD_TEST_PRESSURE=4 check "a typecheck under critical memory pressure is denied" deny heavy-run-gate.py "$(HB 'pnpm typecheck')"
+TECH_LEAD_TEST_PRESSURE=4 check "git under critical memory pressure is allowed" allow heavy-run-gate.py "$(HB 'git log -1')"
 echo "---- $PASS passed, $FAILN failed"; exit $FAILN

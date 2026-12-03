@@ -32,6 +32,7 @@ OPTIONS = {
     "tracker_publisher": "none",
     "push_gate": "lead",
     "prose_gate": "lead",
+    "heavy_gate": "all",
     "repos_dir": "~/workspace",
     "memory_dir": "",
     "lab_cli": "",

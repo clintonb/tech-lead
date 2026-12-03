@@ -33,6 +33,13 @@
       "options": ["none", "superset"],
       "default": "none"
     },
+    "heavy_gate": {
+      "type": "string",
+      "title": "Heavy-run gate",
+      "description": "Refuses test runners left at one process per core, several test, typecheck, install or build jobs started at once, and any of them under critical memory pressure: in every session (all) or nowhere (off).",
+      "options": ["all", "off"],
+      "default": "all"
+    },
     "push_gate": {
       "type": "string",
       "title": "Push gate",

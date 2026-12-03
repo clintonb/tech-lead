@@ -56,6 +56,7 @@ Type `unattended on` in any lead session, or run `bin/unattended.py on`, when yo
 | `review_request` | blank | The PR comment that asks the bot for a review. With a bot set and no `@` mention in it, the plugin posts `@<bot> <request>`. Only a comment that opens with the request counts as one. |
 | `tracker_publisher` | `none` | `none` keeps the tracker as `tracker/index.html` in the lead directory. `superset` publishes it with the `superset` CLI. |
 | `push_gate` | `lead` | Where a push needs `check-head.sh` to pass first: `all` sessions, `lead` and worker sessions only, or `off`. |
+| `heavy_gate` | `all` | Where test, typecheck, install and build runs are kept from exhausting the shared machine: `all` sessions or `off`. It refuses `node --test` without `--test-concurrency` of 4 or less, jest and vitest over more than one spec file without `--maxWorkers` of 4 or less, several such jobs started together with `&`, and any of them while macOS reports critical memory pressure. |
 | `prose_gate` | `lead` | Where PR text needs the judge to pass first: `all`, `lead` or `off`. |
 | `repos_dir` | `~/workspace` | Where your checkouts live, as `<repos_dir>/<repo name>`. The watcher rebases conflicting PRs there. |
 | `memory_dir` | blank | Where leads save lasting corrections as memory files. Leads may also write Claude Code's own `projects/*/memory` directories. |
