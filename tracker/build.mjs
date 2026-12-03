@@ -11,6 +11,7 @@ import { basename, join, resolve } from 'node:path';
 import { classify, fetchPrs, isRateLimited, labelOfKey, prKey, prLabel, unitRepo } from './pr-state.mjs';
 import { liveOwners } from './owners.mjs';
 import { rebaseConflicting } from './rebase.mjs';
+import { cleanupUnit } from './cleanup.mjs';
 import { DATA, option, ownerName } from './config.mjs';
 import { EVENTS, forwardedRepos } from './events.mjs';
 
@@ -451,6 +452,7 @@ export function notify(dir, view) {
     if (HOLD.includes(unit?.status)) { continue; }
     const line = `CLOSED ${labelOfKey(key)} is merged or closed. Stop all work on it, and never report it as ready.`;
     send(unit?.owner ?? 'lead', line);
+    try { const cleaned = cleanupUnit(view.state, unit); if (cleaned) { send('lead', cleaned); } } catch { /* cleanup never stops the watcher */ }
     if (unit?.owner) {
       const stillOwns = view.state.units.some((u) => u.owner === unit.owner && u !== unit && !['merged', 'dropped', ...HOLD].includes(u.status));
       if (!stillOwns) { send('lead', `SHUTDOWN ${unit.owner} has no open PRs left. Stop it with TaskStop, or send SendMessage with message {"type": "shutdown_request", "reason": "<why>"}.`); }

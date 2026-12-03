@@ -44,6 +44,7 @@ It writes every line to `<lead-dir>/inbox/lead.log`, the only inbox anyone watch
 
 - `ORPHAN`: a blocker on a PR whose owner isn't running.
 - `READY`: a PR just turned yellow or green, once per head.
+- `CLEANED` and `CLEANUP`: when a PR merges or closes, the watcher removes its worktree and local branch. `CLEANUP` names one it left: delete a Paradev workspace with the superset `workspaces_delete` tool, and have the owning worker commit or discard changes in any other. `node build.mjs`'s sibling `cleanup.mjs <lead-dir>` sweeps every merged and dropped unit at once.
 - `NOPR`: a worker stopped without opening a PR. Read its last message. Drop the unit if it proved no change is needed, or re-brief it.
 - `PROMPT`: you or a worker is waiting on an approval prompt, and the line names the call. Tell the owner in one line, and change the step so it runs without a prompt. Every prompt is also logged to `~/.claude/leads/permission-prompts.log`.
 - `PUBLISH`: the tracker page failed to publish, so the owner's page is stale. Publish the file it names with the superset MCP `pages_publish` tool in that turn.

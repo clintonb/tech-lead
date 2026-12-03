@@ -274,6 +274,15 @@ echo '{"o/docs": {"check": "echo SLOT-CHECK-RAN"}}' > "$TECH_LEAD_HOME/tech-lead
 expect "a dead holder's check slot is reclaimed" "$(TECH_LEAD_CHECK_SLOTS=1 timeout 20 bash "$ROOT/bin/check-head.sh" "$CR" 2>&1 | grep -c SLOT-CHECK-RAN)" 1
 rm -f "$TECH_LEAD_HOME/tech-lead/checks.json"
 
+# A merged or dropped unit's worktree and local branch are removed, unless the worktree has uncommitted changes.
+CW="$T/cw"; git init -q -b master "$CW"; git -C "$CW" remote add origin https://github.com/o/r.git
+git -C "$CW" -c user.email=t@example.com -c user.name=t -c commit.gpgsign=false commit -q --allow-empty -m x
+git -C "$CW" worktree add -q -b me/done "$T/cw-done"; git -C "$CW" worktree add -q -b me/dirty "$T/cw-dirty"; echo x > "$T/cw-dirty/wip.txt"; git -C "$T/cw-dirty" add wip.txt
+mkdir -p "$T/cwlead"; printf '{"repo":"o/r","repoDirs":{"o/r":"%s"},"units":[{"id":"done","branch":"me/done","status":"merged"},{"id":"dirty","branch":"me/dirty","status":"dropped"}]}' "$CW" > "$T/cwlead/state.json"
+CLEAN=$(node "$ROOT/tracker/cleanup.mjs" "$T/cwlead")
+expect "a merged unit's worktree is removed" "$(grep -c 'CLEANED done' <<<"$CLEAN") $([[ -d "$T/cw-done" ]] && echo kept || echo gone) $(git -C "$CW" branch --list me/done | wc -l | tr -d ' ')" "1 gone 0"
+expect "a worktree with uncommitted changes stays" "$(grep -c 'CLEANUP dirty: .* has uncommitted changes' <<<"$CLEAN") $([[ -d "$T/cw-dirty" ]] && echo kept || echo gone)" "1 kept"
+
 # PR size: refused at create and ready, never at push, and only the lead's recorded sizeReason lets one through.
 sz() { python3 -c 'import sys, json; sys.path.insert(0, sys.argv[1]); import lead_lib; print(lead_lib.size_problem(sys.argv[2], "o/r", sys.argv[3], json.loads(sys.argv[4])) is not None)' "$H" "$LD" "$@"; }
 expect "PR over the size limit" "$(sz big '[["src/a.ts", 900], ["src/a.spec.ts", 400]]')" True
