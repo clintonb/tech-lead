@@ -345,6 +345,17 @@ printf '\n### 2026-12-01 07:18 PST\nmorning\n' >> "$LD/directives.md"
 check "lead asks an unchecked question" deny lead-question-gate.py "$(pre tech-lead AskUserQuestion "$ASK")"
 python3 -c 'import sys, pathlib; sys.path.insert(0, sys.argv[1]); from importlib.machinery import SourceFileLoader as L; c = L("rc", sys.argv[2]).load_module(); c.MARKS.mkdir(parents=True, exist_ok=True); (c.MARKS / c.digest(sys.argv[3])).touch()' "$H" "$ROOT/bin/ruling-check.py" "Should loyalty receipts record without a shopper?"
 check "lead asks a question ruling-check called NEW" allow lead-question-gate.py "$(pre tech-lead AskUserQuestion "$ASK")"
+# Unattended mode: one switch for every lead; the lead decides, records each decision, and the tracker lists them.
+up() { printf '%s' "{\"hook_event_name\":\"UserPromptSubmit\",\"agent_type\":\"tech-lead\",\"prompt\":\"$1\",\"cwd\":\"/tmp\"}" | python3 "$H/lead-session.py"; }
+expect "unattended on switches it on" "$(up 'unattended on' | grep -c 'Unattended mode is on') $(python3 "$ROOT/bin/unattended.py" status)" "1 Unattended mode is on (since $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["since"])' "$TECH_LEAD_HOME/tech-lead/unattended.json"))."
+check "lead asks while unattended" deny lead-question-gate.py "$(pre tech-lead AskUserQuestion "$ASK")"
+python3 "$ROOT/bin/decide.py" "$LD" "Show grocers clock drift?" "No, admins only" "The ticket says admin-only." --pr https://github.com/o/r/pull/1 >/dev/null
+DD="$T/dec"; mkdir -p "$DD"; echo '{"title":"d","repo":"o/r","units":[]}' > "$DD/state.json"; cp "$LD/decisions.json" "$DD/"
+node "$ROOT/tracker/build.mjs" "$DD" >/dev/null 2>&1
+expect "the tracker lists decisions and the unattended banner" "$(grep -c 'Decided while you were away (1)' "$DD/tracker/index.html") $(grep -c 'Unattended mode is on' "$DD/tracker/index.html")" "1 1"
+expect "unattended off lists the decisions for review" "$(up 'unattended off' | grep -c 'd1: Show grocers clock drift? -> No, admins only') $(python3 "$ROOT/bin/unattended.py" status)" "1 Unattended mode is off."
+python3 "$ROOT/bin/decide.py" "$LD" --reviewed all >/dev/null
+expect "reviewed decisions leave the list" "$(python3 "$ROOT/bin/decide.py" "$LD" --list | wc -l | tr -d ' ')" 0
 expect "an asked AskUserQuestion is tracked" "$(python3 -c 'import json,sys; print(any("loyalty receipts" in a["text"] for a in json.load(open(sys.argv[1]))))' "$LD/asks.json")" True
 stopsay() { python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"Stop","agent_type":"tech-lead","stop_hook_active":False,"cwd":"/tmp","last_assistant_message":sys.argv[1]}))' "$1" | python3 "$H/lead-inbox-gate.py"; }
 expect "lead's reply asks an untracked question" "$(stopsay $'PR A is green.\n\n**Decision for you:** what did you mean by "the lab"?' | grep -c "doesn't show")" 1

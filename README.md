@@ -39,6 +39,10 @@ The owner steers a lead in plain words. The lead records its own reasons for a s
 
 Set `"closed": true` in `state.json` when the project is done. That stops the watcher and every gate.
 
+## Unattended mode
+
+Type `unattended on` in any lead session, or run `bin/unattended.py on`, when you step away. Every lead then decides open questions itself instead of asking you, and records each decision with `bin/decide.py`. The tracker shows a banner while the mode is on, and lists each decision under "Decided while you were away" until you review it. Production writes and deploys still wait for your consent. Type `unattended off` when you're back, and the lead lists its decisions for you.
+
 ## PR events
 
 `tracker/events.mjs` runs once per machine and receives GitHub webhook events for every repo an open lead works in, through `gh webhook forward` (install it with `gh extension install cli/gh-webhook`). The extension relays through GitHub and deletes its webhook when it exits. The monitor writes one line per pull request event to `~/.claude/tech-lead/events/events.jsonl`. Trackers rebuild when an event arrives for their repos, plus every 15 minutes, and workers wait on reviews and checks with `bin/pr-wait.sh`, so neither polls GitHub. When the monitor isn't receiving a repo, both fall back to timed polling. The lead's hooks start the monitor with the tracker.

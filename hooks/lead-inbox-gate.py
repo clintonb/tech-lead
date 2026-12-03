@@ -51,8 +51,8 @@ def main():
     if asking:
         return print(json.dumps({"decision": "block", "reason": (
             f"{lead_lib.owner()} is offline ({away}), and your reply asks them for a decision (\"{asking.group(0)}\"). Nobody will answer until they are back, "
-            f"so the work would sit all night. Decide it now with the simplest rule consistent with their rulings, record it in {d}/directives-notes.md under "
-            f"'Decided while {lead_lib.owner()} was away', send it to the worker, and rewrite the reply as a report of what you decided. "
+            f"so the work would sit all night. Decide it now with the simplest rule consistent with their rulings, record it with "
+            f"`{lead_lib.BIN / 'decide.py'} {d} \"<question>\" \"<decision>\" \"<why>\"`, send it to the worker, and rewrite the reply as a report of what you decided. "
             "Never hold a PR or a review thread open waiting for them.")}))
     untracked = [] if away else lead_lib.unrecorded_questions(d, lead_lib.last_assistant_text(payload))
     if untracked:

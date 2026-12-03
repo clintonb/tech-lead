@@ -25,7 +25,7 @@ def main():
     if away:
         return lead_lib.deny(
             f"{who} is offline ({away} is the last thing they said). Don't ask, and don't park work on a question. Decide it yourself with "
-            f"the simplest rule consistent with their rulings, record it in {d}/directives-notes.md under 'Decided while {who} was away', "
+            f"the simplest rule consistent with their rulings, record it with `{lead_lib.BIN / 'decide.py'} {d} \"<question>\" \"<decision>\" \"<why>\"` so the tracker lists it for review, "
             f"note it in the PR, and keep every unit moving. Report those decisions in one list when {who} is back.")
     questions = [q.get("question", "") for q in (payload.get("tool_input") or {}).get("questions", [])]
     unchecked = [q for q in questions if not (check.MARKS / check.digest(q)).exists()]

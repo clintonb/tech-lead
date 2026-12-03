@@ -269,7 +269,7 @@ def park_gate(payload):
     if away and OWNER_PARK.search(message):
         return lead_lib.deny(
             f"{lead_lib.owner()} is offline ({away}), so nothing parked on them moves until they're back. Decide it with the simplest rule consistent "
-            f"with their rulings, record it in {d}/directives-notes.md under 'Decided while {lead_lib.owner()} was away', and send the worker the decision instead.")
+            f"with their rulings, record it with `{lead_lib.BIN / 'decide.py'} {d} \"<question>\" \"<decision>\" \"<why>\"`, and send the worker the decision instead.")
     state = lead_lib.load_state(d) or {}
     for unit in state.get("units", []):
         if unit.get("owner") != tool_input.get("to") or unit.get("status") in (*lead_lib.HOLD, *lead_lib.DONE) or not unit.get("pr"):

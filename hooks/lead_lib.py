@@ -772,8 +772,46 @@ def size_problem(d, repo, branch, files):
 OFFLINE = re.compile(r"\b(going|go|be|i'?m|am)\s+offline\b|\bgoing to (bed|sleep)\b|\bsigning off\b|\b(heading|logging) (out|off)\b|\bback (in the morning|tomorrow)\b|\bgood ?night\b", re.I)
 
 
+UNATTENDED = DATA / "unattended.json"
+UNATTENDED_CMD = re.compile(r"^\s*unattended(?:\s+mode)?\s+(on|off)\s*[.!]?\s*$", re.I)
+
+
+def unattended():
+    """When unattended mode was switched on, as an ISO time, or None. One switch covers every lead."""
+    try:
+        return json.loads(UNATTENDED.read_text()).get("since")
+    except (OSError, ValueError):
+        return None
+
+
+def set_unattended(on):
+    DATA.mkdir(parents=True, exist_ok=True)
+    if on:
+        UNATTENDED.write_text(json.dumps({"since": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}))
+    elif UNATTENDED.exists():
+        UNATTENDED.unlink()
+
+
+def load_decisions(d):
+    p = pathlib.Path(d) / "decisions.json"
+    try:
+        return json.loads(p.read_text())
+    except (OSError, ValueError):
+        return []
+
+
+def save_decisions(d, decisions):
+    p = pathlib.Path(d) / "decisions.json"
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(decisions, indent=1))
+    tmp.replace(p)
+
+
 def offline_since(d):
-    """The header of the owner's last directive when it says they are offline, else None."""
+    """Unattended mode, or the header of the owner's last directive when it says they are offline, else None."""
+    since = unattended()
+    if since:
+        return f"unattended mode (on since {since})"
     entries = numbered_directives(d)
     if not entries:
         return None

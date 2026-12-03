@@ -11,7 +11,7 @@ import { basename, join, resolve } from 'node:path';
 import { classify, fetchPrs, isRateLimited, labelOfKey, prKey, prLabel, unitRepo } from './pr-state.mjs';
 import { liveOwners } from './owners.mjs';
 import { rebaseConflicting } from './rebase.mjs';
-import { option, ownerName } from './config.mjs';
+import { DATA, option, ownerName } from './config.mjs';
 import { EVENTS, forwardedRepos } from './events.mjs';
 
 // Every watcher shares one GitHub GraphQL budget, so a board that isn't changing polls less often.
@@ -167,7 +167,18 @@ function renderAsks(asks) {
 <div class="wide"><table><tr><th>Asked</th><th>Question from the lead</th></tr>${rows.join('')}</table></div>`;
 }
 
-function render(view, questions = [], note = '', asks = []) {
+// Decisions the lead made without the owner (bin/decide.py), listed until the owner has reviewed them.
+function renderDecisions(decisions) {
+  const since = readJson(join(DATA, 'unattended.json'), {}).since;
+  const open = decisions.filter((x) => !x.reviewedAt);
+  const banner = since ? `<p class="warn"><strong>Unattended mode is on</strong> (since ${pt(since)}). The lead decides open questions itself and lists them here. Type <code>unattended off</code> in a lead session to end it.</p>` : '';
+  if (!open.length) { return banner; }
+  const rows = open.map((x) => `<tr><td>${pt(x.at)}</td><td>${esc(x.question)}</td><td><strong>${esc(x.decision)}</strong><br><small>${esc(x.why)}</small></td><td>${x.pr ? `<a href="${esc(x.pr)}">PR</a>` : ''}</td></tr>`);
+  return `${banner}<h2>Decided while you were away (${open.length})</h2>
+<div class="wide"><table><tr><th>When</th><th>Question</th><th>Decision</th><th>PR</th></tr>${rows.join('')}</table></div>`;
+}
+
+function render(view, questions = [], note = '', asks = [], decisions = []) {
   const { state, awaiting, autoMerging, inProgress, notStarted, stacks, merged } = view;
   const STATE_LABEL = { red: 'blocked', waiting: 'checks running', yellow: 'tests running', green: 'green', merged: 'merged', open: 'open', closed: 'closed' };
   const stackItems = stacks.map((st) => `<li><a href="${esc(st.url)}">Stack #${st.number}</a> onto ${esc(st.base)}, merge bottom first: ${st.prs.map((sp) => `<a href="https://github.com/${esc(st.repo)}/pull/${sp.number}">${esc(sp.label)}</a> ${esc(sp.title)} <small>(${esc(STATE_LABEL[sp.trackerState] ?? sp.trackerState)})</small>`).join(' &rarr; ')}</li>`);
@@ -184,6 +195,7 @@ function render(view, questions = [], note = '', asks = []) {
   return `
 <h1>${esc(state.title)}</h1>
 ${note ? `<p class="warn"><strong>${esc(note)}</strong></p>` : ''}
+${renderDecisions(decisions)}
 ${renderAsks(asks)}
 ${renderQuestions(questions)}
 <h2>Awaiting ${esc(ownerName())} (${awaiting.length})</h2>
@@ -476,7 +488,7 @@ function renderScreenshots(dir, state) {
 
 function build(dir, { publish, note = '' }) {
   const view = collect(dir);
-  const body = render(view, readJson(join(dir, 'questions.json'), []), note, readJson(join(dir, 'asks.json'), [])) + renderScreenshots(dir, view.state);
+  const body = render(view, readJson(join(dir, 'questions.json'), []), note, readJson(join(dir, 'asks.json'), []), readJson(join(dir, 'decisions.json'), [])) + renderScreenshots(dir, view.state);
   const hash = createHash('sha256').update(body).digest('hex');
   const outDir = join(dir, 'tracker');
   mkdirSync(outDir, { recursive: true });

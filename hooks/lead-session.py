@@ -40,6 +40,24 @@ def main():
         if payload.get("transcript_path") and prev.get("session_id") != payload.get("session_id"):
             prev_path.write_text(json.dumps({"transcript_path": payload["transcript_path"], "session_id": payload.get("session_id"), "compactions": 0}))
         prompt = (payload.get("prompt") or "").strip()
+        toggle = lead_lib.UNATTENDED_CMD.match(prompt)
+        if toggle:
+            on = toggle.group(1).lower() == "on"
+            lead_lib.set_unattended(on)
+            if on:
+                print(f"Unattended mode is on for every lead. Don't ask {lead_lib.owner()} anything until it's off. Decide each open question "
+                      f"yourself, record it with `{lead_lib.BIN / 'decide.py'} {d} \"<question>\" \"<decision>\" \"<why>\" [--pr <url>]`, and keep every unit moving. "
+                      "Production writes and deploys still need the owner's consent, so record those as open asks instead.")
+            else:
+                pending = [x for x in lead_lib.load_decisions(d) if not x.get("reviewedAt")]
+                listing = "\n".join(f"- {x['id']}: {x['question']} -> {x['decision']} ({x['why']})" for x in pending)
+                print(f"Unattended mode is off. List the decisions you made while {lead_lib.owner()} was away, each in one line with its PR link, "
+                      f"and ask which to change. Once they've seen them, run `{lead_lib.BIN / 'decide.py'} {d} --reviewed all`."
+                      + (f"\n{listing}" if listing else "\nYou recorded none."))
+            return
+        if lead_lib.unattended() and prompt and not prompt.startswith(NOT_HUMAN):
+            print(f"Unattended mode is still on: {lead_lib.owner()} wrote this, but keep deciding open questions with decide.py and don't ask them. "
+                  "They switch it off with `unattended off`.")
         if prompt and not prompt.startswith(NOT_HUMAN):
             lead_lib.append_directive(d, prompt)
             if lead_lib.RETIRE.search(prompt):

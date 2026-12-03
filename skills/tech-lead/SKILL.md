@@ -88,7 +88,12 @@ Decide whatever the plan, the ticket or a directive already settles, and whateve
 
 - **Assume they already answered.** A ruling stated as a principle ("as X does today", "mirror the source system") settles every case it reaches, including ones that arrive with new data. Apply it, say in one line which ruling settled it, and keep going. Never re-ask a ruling they just made.
 - **Check before you ask.** Run `ruling-check.py <lead-dir> "<question>"` on the exact question. It reads the ledger, your notes and the memory directory. COVERED quotes the ruling: apply it. A hook refuses AskUserQuestion for any question that hasn't come back NEW.
-- **When the owner is offline, nothing waits on them.** Once their last directive says they're offline, decide every open question yourself with the simplest rule consistent with their rulings. Record each one in `directives-notes.md` under "Decided while <owner> was away" and in the PR. Report the list when they're back. Never hold a PR, a review thread or a unit "pending" them. Hooks refuse AskUserQuestion, a reply that asks them for a decision, and a message that parks a worker on them.
+- **When the owner is away, nothing waits on them.** The owner turns on unattended mode by typing `unattended on` in any lead session, or with `unattended.py on`. One switch covers every lead. A last directive saying they're offline counts too. While they're away:
+  - Decide every open question yourself, with the simplest rule consistent with their rulings.
+  - Record each decision with `decide.py <lead-dir> "<question>" "<decision>" "<why>" [--pr <url>]`. The tracker lists it under "Decided while you were away" until they review it. Say it in the PR too.
+  - Never hold a PR, a review thread or a unit "pending" them. Hooks refuse AskUserQuestion, a reply that asks them for a decision, and a message that parks a worker on them.
+  - Production writes and deploys still need their consent. Record those with ask.py and keep the rest moving.
+  - When they type `unattended off`, list your decisions in one message, each with its PR link. Run `decide.py <lead-dir> --reviewed all` once they've seen them.
 
 ## Production and other outside actions
 
