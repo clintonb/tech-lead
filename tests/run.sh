@@ -122,6 +122,8 @@ LEAD_DIR: $LD
 Fix the blockers")")"
 done
 check "lead parks a red PR" deny role-gate.py "$(pre tech-lead SendMessage '{"to":"w-red","message":"Waiting on Pat. Stop until you hear back."}')"
+check "lead shuts down a red PR's owner" deny role-gate.py "$(pre tech-lead SendMessage '{"to":"w-red","message":{"type":"shutdown_request","reason":"Only the declined P1 is left, held for later."}}')"
+check "lead shuts down a worker that owns no red PR" allow role-gate.py "$(pre tech-lead SendMessage '{"to":"w-gone","message":{"type":"shutdown_request","reason":"Done."}}')"
 check "lead routes blockers to a red PR" allow role-gate.py "$(pre tech-lead SendMessage '{"to":"w-red","message":"Fix the two threads, push, reply and resolve."}')"
 check "lead posts thread replies" deny role-gate.py "$(pre tech-lead Bash '{"command":"say.sh 1234 PRRT_x Declining"}')"
 check "PR text the judge never passed" deny pr-prose-gate.py "$(pre "" Bash "{\"command\":\"$PRC --draft --title 'feat: x' --body 'This PR introduces y'\"}")"
@@ -359,6 +361,10 @@ up() { printf '%s' "{\"hook_event_name\":\"UserPromptSubmit\",\"agent_type\":\"t
 expect "unattended on switches it on" "$(up 'unattended on' | grep -c 'Unattended mode is on') $(python3 "$ROOT/bin/unattended.py" status)" "1 Unattended mode is on (since $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["since"])' "$TECH_LEAD_HOME/tech-lead/unattended.json"))."
 check "lead asks while unattended" deny lead-question-gate.py "$(pre tech-lead AskUserQuestion "$ASK")"
 python3 "$ROOT/bin/decide.py" "$LD" "Show grocers clock drift?" "No, admins only" "The ticket says admin-only." --pr https://github.com/o/r/pull/1 >/dev/null
+DF="$T/decfind"; mkdir -p "$DF"; echo '{"repo":"o/r","units":[]}' > "$DF/state.json"
+expect "a decision that parks a reviewer finding is refused" "$(TECH_LEAD_TEST_PR_STATE='{"number":7,"state":"red","actions":["vori-swift review on abc lists finding(s) still to fix or disprove: P1 Revoke tokens"]}' python3 "$ROOT/bin/decide.py" "$DF" "Build the active-device filter for #7?" "No. Keep the 5-minute window." "Risky." 2>&1 | grep -c "can't leave a reviewer finding")" 1
+expect "a decision that defers a finding to the owner is refused" "$(python3 "$ROOT/bin/decide.py" "$DF" "Revoke issued tokens per vori-swift's P1?" "Not tonight, a follow-up for Pat to choose." "Needs a schema change." 2>&1 | grep -c "can't leave a reviewer finding")" 1
+expect "a decision to build the fix is recorded" "$(TECH_LEAD_TEST_PR_STATE='{"number":7,"state":"red","actions":["vori-swift review on abc lists finding(s) still to fix or disprove: P1 Revoke tokens"]}' python3 "$ROOT/bin/decide.py" "$DF" "Close #7's token finding now?" "Yes, build it on a base PR." "Clinton's same-PR rule." | grep -c Recorded)" 1
 DD="$T/dec"; mkdir -p "$DD"; echo '{"title":"d","repo":"o/r","units":[]}' > "$DD/state.json"; cp "$LD/decisions.json" "$DD/"
 node "$ROOT/tracker/build.mjs" "$DD" >/dev/null 2>&1
 expect "the tracker lists decisions and the unattended banner" "$(grep -c 'Decided while you were away (1)' "$DD/tracker/index.html") $(grep -c 'Unattended mode is on' "$DD/tracker/index.html")" "1 1"

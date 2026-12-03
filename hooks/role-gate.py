@@ -262,11 +262,13 @@ def park_gate(payload):
     """A red PR is never parked: the lead may not tell its owner to stop or wait while it is red."""
     tool_input = payload.get("tool_input", {})
     message = tool_input.get("message")
-    if not isinstance(message, str) or not PARK.search(message):
+    shutdown = isinstance(message, dict) and message.get("type") == "shutdown_request"
+    text = str(message.get("reason", "")) if isinstance(message, dict) else message
+    if not isinstance(text, str) or not (shutdown or PARK.search(text)):
         return
     d = lead_lib.lead_dir(payload)
     away = lead_lib.offline_since(d)
-    if away and OWNER_PARK.search(message):
+    if away and OWNER_PARK.search(text):
         return lead_lib.deny(
             f"{lead_lib.owner()} is offline ({away}), so nothing parked on them moves until they're back. Decide it with the simplest rule consistent "
             f"with their rulings, record it with `{lead_lib.BIN / 'decide.py'} {d} \"<question>\" \"<decision>\" \"<why>\"`, and send the worker the decision instead.")
@@ -278,6 +280,11 @@ def park_gate(payload):
             pr = lead_lib.pr_state(unit.get("repo") or state["repo"], unit["pr"])
         except Exception:
             continue
+        if pr["state"] == "red" and shutdown:
+            return lead_lib.deny(
+                f"#{pr['number']} is red ({'; '.join(pr['actions'])}), and stopping its owner leaves it orphaned. "
+                f"Every finding the reviewer still lists gets built in this PR, with a base PR underneath when it needs one, or disproved on its thread. None waits for {lead_lib.owner()}. "
+                f"To replace a stuck owner, spawn the new pr-worker first (it becomes the unit's owner), then stop the old one.")
         if pr["state"] == "red":
             return lead_lib.deny(
                 f"#{pr['number']} is red ({'; '.join(pr['actions'])}). Its owner keeps working until it is not. "
