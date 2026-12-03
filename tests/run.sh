@@ -418,7 +418,8 @@ compact() { M="$ROOT/tracker/events.mjs" K="$1" B="$2" node -e 'const e = proces
 REVIEW='{"action":"submitted","repository":{"full_name":"o/r"},"pull_request":{"number":7,"head":{"sha":"abc123"}},"review":{"state":"commented","commit_id":"abc123","body":"P2 finding"},"sender":{"login":"review-bot[bot]"}}'
 expect "a review becomes a compact event" "$(compact pull_request_review "$REVIEW" | python3 -c 'import json,sys; e=json.load(sys.stdin); print(e["kind"], e["pr"], e["head"], e["actor"])')" "pull_request_review 7 abc123 review-bot[bot]"
 expect "a comment on an issue isn't a PR event" "$(compact issue_comment '{"action":"created","repository":{"full_name":"o/r"},"issue":{"number":8},"comment":{"body":"x"}}')" null
-expect "pr-wait without a monitor says to poll" "$(node "$ROOT/tracker/pr-wait.mjs" o/r 7 --timeout 1 >/dev/null 2>&1; echo $?)" 4
+mkdir -p "$T/fakegh"; printf '#!/bin/sh\necho %s\n' "'[{\"submitted_at\":\"2099-01-01T00:00:00Z\",\"user\":{\"login\":\"review-bot\"},\"commit_id\":\"abc123\",\"state\":\"COMMENTED\",\"body\":\"ok\"}]'" > "$T/fakegh/gh"; chmod +x "$T/fakegh/gh"
+expect "pr-wait without a monitor waits on GitHub instead" "$(PATH="$T/fakegh:$PATH" PR_WAIT_POLL_MS=0 node "$ROOT/tracker/pr-wait.mjs" o/r 7 --kind review --author review-bot --head abc --timeout 5 2>/dev/null | python3 -c 'import json,sys; e=json.load(sys.stdin); print(e["polled"], e["head"])')" "True abc123"
 echo '{"repos":{"o/r":{"connected":true}}}' > "$EV/status.json"
 ( node "$ROOT/tracker/pr-wait.mjs" o/r 7 --kind review --author review-bot --head abc --timeout 15 > "$T/wait.out"; echo $? > "$T/wait.rc" ) &
 sleep 1

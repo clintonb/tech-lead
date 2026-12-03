@@ -45,7 +45,7 @@ Type `unattended on` in any lead session, or run `bin/unattended.py on`, when yo
 
 ## PR events
 
-`tracker/events.mjs` runs once per machine and receives GitHub webhook events for every repo an open lead works in, through `gh webhook forward` (install it with `gh extension install cli/gh-webhook`). The extension relays through GitHub and deletes its webhook when it exits. The monitor writes one line per pull request event to `~/.claude/tech-lead/events/events.jsonl`. Trackers rebuild when an event arrives for their repos, plus every 15 minutes, and workers wait on reviews and checks with `bin/pr-wait.sh`, so neither polls GitHub. When the monitor isn't receiving a repo, both fall back to timed polling. The lead's hooks start the monitor with the tracker.
+`tracker/events.mjs` runs once per machine and receives GitHub webhook events for every repo an open lead works in, through `gh webhook forward` (install it with `gh extension install cli/gh-webhook`). The extension relays through GitHub and deletes its webhook when it exits. The monitor writes one line per pull request event to `~/.claude/tech-lead/events/events.jsonl`. Trackers rebuild when an event arrives for their repos, plus every 15 minutes, and workers wait on reviews and checks with `bin/pr-wait.sh`, so neither polls GitHub. When the monitor isn't receiving a repo, both fall back to timed polling, and pr-wait does that polling itself. The lead's hooks start the monitor with the tracker.
 
 ## Settings
 
