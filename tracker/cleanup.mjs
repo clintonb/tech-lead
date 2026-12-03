@@ -9,6 +9,19 @@ import { join } from 'node:path';
 import { checkoutFor } from './rebase.mjs';
 import { unitRepo } from './pr-state.mjs';
 
+// Paths of this machine's Paradev workspaces, or null when the CLI can't say. Only these need Paradev to delete them:
+// workers also make plain worktrees under ~/.paradev/worktrees.
+let workspaces;
+function paradevWorkspaces() {
+  if (workspaces === undefined) {
+    try {
+      const list = JSON.parse(execFileSync('paradev', ['workspaces', 'list', '--local', '--json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 }));
+      workspaces = new Set(list.map((w) => w.worktreePath).filter(Boolean));
+    } catch { workspaces = null; }
+  }
+  return workspaces;
+}
+
 const git = (dir, ...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
 // One line for the lead about what happened to the unit's worktree, or null when it has none.
@@ -22,7 +35,8 @@ export function cleanupUnit(state, unit) {
     .find((w) => w.branch === `refs/heads/${unit.branch}`);
   if (!entry || entry.worktree === repo) { return null; }
   const path = entry.worktree;
-  if (path.includes('/.paradev/worktrees/')) {
+  const known = paradevWorkspaces();
+  if (known ? known.has(path) : path.includes('/.paradev/worktrees/')) {
     return `CLEANUP ${unit.id}: ${path} is a Paradev workspace. Delete it with the superset workspaces_delete tool.`;
   }
   try {
