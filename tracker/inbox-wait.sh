@@ -11,7 +11,12 @@ old=$(cat "$inbox/.$who.waiter" 2>/dev/null)
 if [ -n "$old" ] && [ "$old" != "$$" ] && ps -p "$old" -o command= 2>/dev/null | grep -q inbox-wait.sh; then kill "$old" 2>/dev/null; fi
 echo $$ > "$inbox/.$who.waiter"
 [ -s "$off" ] || wc -c < "$log" | tr -d ' ' > "$off"
+HOOKS="$(cd "$(dirname "$(realpath "$0")")/../hooks" && pwd)"
+n=0
 while true; do
+  # The lead can sit idle for hours, and no hook runs then, so the waiter restarts a tracker watcher that died.
+  n=$((n + 1))
+  if [ $((n % 12)) -eq 1 ]; then python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; lead_lib.ensure_watcher(sys.argv[2])' "$HOOKS" "$d" >/dev/null 2>&1; fi
   size=$(wc -c < "$log" | tr -d ' '); seen=$(cat "$off")
   [ "$size" -lt "$seen" ] && seen=0
   if [ "$size" -gt "$seen" ]; then
