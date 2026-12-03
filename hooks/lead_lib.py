@@ -337,9 +337,22 @@ def duplicate_of(state, unit):
 
 
 REBASE_ORDER = re.compile(r"\b(re-?base|restack)\w*", re.I)
+MERGE_ORDER = re.compile(r"\bmerge\b", re.I)
+STACK_LINK = re.compile(r"/stack/(\d+)\b")
 
 
-def rewrite_problem(d, branch, pr, base, default, children, conflicting):
+def stack_number(repo, pr):
+    """The number of the GitHub stack `pr` belongs to, or None."""
+    if os.environ.get("TECH_LEAD_TEST_STACK"):
+        return int(os.environ["TECH_LEAD_TEST_STACK"])
+    owner, name = repo.split("/")
+    out = subprocess.run(["gh", "api", "graphql", "-f", "query=query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){stack{number}}}}",
+                          "-F", f"o={owner}", "-F", f"n={name}", "-F", f"p={pr}", "-q", ".data.repository.pullRequest.stack.number"],
+                         capture_output=True, text=True, timeout=30)
+    return int(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip().isdigit() else None
+
+
+def rewrite_problem(d, branch, pr, base, default, children, conflicting, repo=None):
     """Why a history-rewriting push to `branch` is refused, or None. A PR in a stack, on a parent branch or with other
     PRs on top, takes fixes as new commits: GitHub restacks it when the PR below merges, and a rewrite reruns CI and
     review on every PR above. It may be rewritten only while it conflicts with its base, or when the owner's own
@@ -351,9 +364,13 @@ def rewrite_problem(d, branch, pr, base, default, children, conflicting):
     named = re.compile(rf"(?<![\w-])(?:{'|'.join(names)})(?![\w-])")
     entries = numbered_directives(d)
     gone = retired(entries)
-    for n, _, text in entries:
-        if n not in gone and not TRAINER_TEXT.search(text) and REBASE_ORDER.search(text) and named.search(text):
-            return None
+    orders = [text for n, _, text in entries if n not in gone and not TRAINER_TEXT.search(text)]
+    if any(REBASE_ORDER.search(t) and named.search(t) for t in orders):
+        return None
+    # GitHub merges a stack only when each PR's branch contains the one below, so an order to merge the stack allows the restack.
+    merging = {int(m) for t in orders if MERGE_ORDER.search(t) for m in STACK_LINK.findall(t)}
+    if any(MERGE_ORDER.search(t) and named.search(t) for t in orders) or (merging and pr and repo and stack_number(repo, pr) in merging):
+        return None
     where = f"stacked on `{base}`" if base != default else f"the base of {', '.join(children)}"
     return (f"`{branch}` is {where}, and this push rewrites its history. Stacked PRs are never rebased or restacked: "
             "GitHub restacks them when the PR below merges, and a rewrite reruns CI and review on every PR above. "

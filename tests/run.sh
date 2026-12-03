@@ -122,6 +122,12 @@ LEAD_DIR: $LD
 Fix the blockers")")"
 done
 check "lead parks a red PR" deny role-gate.py "$(pre tech-lead SendMessage '{"to":"w-red","message":"Waiting on Pat. Stop until you hear back."}')"
+RW() { python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; print(lead_lib.rewrite_problem(sys.argv[2], "me/top", "77", "me/mid", "master", [], False, "o/r") is None)' "$H" "$T/mergeorder"; }
+mkdir -p "$T/mergeorder"; echo '{"repo":"o/r","units":[]}' > "$T/mergeorder/state.json"; : > "$T/mergeorder/directives.md"
+expect "a stacked PR's rewrite without an order is refused" "$(RW)" False
+printf '\n### 2026-12-02 22:59 PST\nMerge this stack now: https://github.com/o/r/stack/501\n' >> "$T/mergeorder/directives.md"
+expect "an order to merge its stack allows the restack" "$(TECH_LEAD_TEST_STACK=501 RW)" True
+expect "an order to merge another stack doesn't" "$(TECH_LEAD_TEST_STACK=502 RW)" False
 check "lead shuts down a red PR's owner" deny role-gate.py "$(pre tech-lead SendMessage '{"to":"w-red","message":{"type":"shutdown_request","reason":"Only the declined P1 is left, held for later."}}')"
 check "lead shuts down a worker that owns no red PR" allow role-gate.py "$(pre tech-lead SendMessage '{"to":"w-gone","message":{"type":"shutdown_request","reason":"Done."}}')"
 check "lead routes blockers to a red PR" allow role-gate.py "$(pre tech-lead SendMessage '{"to":"w-red","message":"Fix the two threads, push, reply and resolve."}')"
