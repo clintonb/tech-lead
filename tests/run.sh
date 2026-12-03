@@ -301,6 +301,7 @@ expect "a stacked PR's head is untouched" "$(git -C "$W" ls-remote origin me/c |
 g checkout -q me/c; g commit -q --amend -m "c amended"
 expect "ready-push refuses rewriting a stacked child" "$(rp | grep -c 'never rebased or restacked')" 1
 g checkout -q me/p; echo clash > "$W/c.txt"; g add c.txt; g commit -qm clash; g push -q origin me/p; g checkout -q me/c
+expect "ready-push allows rewriting a child whose compile breaks on its parent" "$(READY_PUSH_COMPILE_FAILED=1 rp | grep -c 'gates passed')" 1
 expect "ready-push finds a conflict GitHub hasn't reported" "$(READY_PUSH_MERGEABLE=UNKNOWN rp | grep -c 'gates passed')" 1
 g checkout -q me/p; g reset -q --hard HEAD~1; g push -qf origin me/p; g checkout -q me/c
 expect "ready-push allows rewriting a conflicting stacked child" "$(READY_PUSH_MERGEABLE=CONFLICTING rp | grep -c 'gates passed')" 1

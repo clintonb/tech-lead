@@ -44,6 +44,12 @@ if run "git fetch --quiet origin $(printf %q "$BRANCH")" 2>/dev/null && ! run "g
     && ! run "git merge-tree --write-tree origin/$(printf %q "$BASE") origin/$(printf %q "$BRANCH")" >/dev/null 2>&1; then
     MERGEABLE=CONFLICTING
   fi
+  # A parent change that breaks this branch's compile (a renamed function) merges cleanly but still needs the rebase,
+  # so a failed compile or typecheck check on the pushed head counts as a conflict.
+  if [[ "$MERGEABLE" != CONFLICTING ]]; then
+    BROKE=${READY_PUSH_COMPILE_FAILED:-$(gh pr view "$BRANCH" --repo "$GH_REPO" --json statusCheckRollup --jq '[.statusCheckRollup[] | select((.conclusion == "FAILURE") and ((.name // .context) | test("compile|typecheck|tsc|build|static-analysis"; "i")))] | length' 2>/dev/null || echo 0)}
+    [[ "$BROKE" == 0 || -z "$BROKE" ]] || MERGEABLE=CONFLICTING
+  fi
   # A child that conflicts with the default branch can only be fixed once this parent sits on it, so that counts too.
   if [[ "$MERGEABLE" != CONFLICTING ]]; then
     for KID in $(gh pr list --repo "$GH_REPO" --base "$BRANCH" --state open --json headRefName --jq '.[].headRefName' 2>/dev/null; LIB 'print("\n".join(u.get("branch") for u in (lead_lib.load_state(sys.argv[2]) or {}).get("units", []) if u.get("stackOn") == sys.argv[3] and u.get("branch") and u.get("status") not in ("merged", "dropped", "closed")))' "$LEAD_DIR" "$BRANCH"); do
