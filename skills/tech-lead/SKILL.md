@@ -117,9 +117,10 @@ Decide each unit's base before you brief it:
 
 Record every stack before the brief goes out: set `stackOn` to the parent unit's branch and `stackReason` to one sentence on what the unit uses from it. That record is the whole approval. Never ask the owner to allow a stack.
 
-**Leave stacks alone.** GitHub's stacked PRs restack themselves when the PR below merges. That is the point of the feature, and every rebase reruns CI and costs money.
-- Rebase a stacked PR only when it conflicts with its base or the owner asks for it by number. ready-push refuses any other rewrite of a stacked PR.
-- A request covers the PRs it names. Never rebase the PRs below them to make way, or the PRs above to follow.
+**Keep each stack an unbroken chain.** GitHub merges a stack in one go only when every PR's branch contains the current head of the PR below. Rebasing a stack onto the default branch reruns CI and costs money, so do it only when asked.
+- When a PR in a stack gets a new commit or a rebase, every PR above it restacks onto its new head, bottom-up, in the same turn. Send each owner the line the tracker shows ("lacks the head of ...") at once. ready-push refuses a push that leaves the chain broken.
+- Rebase a stack onto the default branch only when its bottom PR conflicts, or the owner asks. A request to rebase the stack covers every PR in it: rebase the bottom one, then restack each one above onto the new head below it.
+- Check a stack with `merge-stack.py <repo> <pr> --dry-run` before you say it is ready. "Linear" is the only answer that means it can merge.
 - Fixes land as new commits. Resolve a conflict by rebasing, never with a merge commit.
 - A rebase takes minutes, not tens of minutes. Tell the worker to rebase and push. Never ask for local specs or checks before a rebase push, since CI runs them.
 - A PR based on a branch with no open PR (a dropped or closed parent) turns red. Route it to the owning worker like any other blocker.

@@ -297,8 +297,8 @@ expect "PR over the size limit" "$(sz big '[["src/a.ts", 900], ["src/a.spec.ts",
 expect "PR under the size limit" "$(sz small '[["src/a.ts", 600]]')" False
 expect "lockfile lines don't count" "$(sz lock '[["src/a.ts", 600], ["pnpm-lock.yaml", 5000]]')" False
 
-# Stacks are left alone: ready-push never makes a child rebase onto its parent, and the watcher auto-rebases only
-# conflicting PRs that aren't stacked.
+# A stacked branch must contain the head of the PR below, since GitHub merges a stack in one go only then. ready-push
+# refuses a child its parent has moved past and allows restacking it; the watcher never rebases stacked PRs itself.
 G="$T/gh/o/r.git"; W="$T/work"; GL="$TECH_LEAD_HOME/leads/git"; mkdir -p "$GL" "$(dirname "$G")"
 git init -q --bare -b master "$G"; git clone -q "$G" "$W" 2>/dev/null
 g() { git -C "$W" -c user.email=t@example.com -c user.name=t -c commit.gpgsign=false "$@"; }
@@ -309,20 +309,24 @@ g checkout -qb me/c; commit c.txt c; g push -q origin me/c
 echo '{"title":"g","repo":"o/r","units":[{"id":"p","pr":1,"branch":"me/p"},{"id":"c","pr":2,"branch":"me/c","stackOn":"me/p","stackReason":"Uses p."}]}' > "$GL/state.json"
 rp() { READY_PUSH_GH_REPO=o/r bash "$ROOT/bin/ready-push.sh" --dry-run "$W" "$GL" 2>&1; }
 expect "ready-push passes a child on its parent's head" "$(rp | grep -c 'gates passed')" 1
-g checkout -q me/p; g commit -q --amend -m "p2 amended"; g push -qf origin me/p; g checkout -q me/c
-expect "ready-push passes a child of a rewritten parent without a rebase" "$(rp | grep -c 'gates passed')" 1
+OLD_P=$(g rev-parse origin/me/p)
+g checkout -q me/p; commit p3.txt p3; g push -q origin me/p; g checkout -q me/c
+expect "ready-push refuses a child its parent has moved past" "$(rp | grep -c "doesn't contain the head of me/p")" 1
 CHILD_HEAD=$(g rev-parse origin/me/c)
 conflicting() { REBASE_REPO_DIR="$W" M="$ROOT/tracker/rebase.mjs" D="$GL" BASE="$1" CHILD="$CHILD_HEAD" node -e 'const e = process.env; import(e.M).then((m) => console.log(JSON.stringify(m.rebaseConflicting(e.D, { dryRun: true, prs: [{ repo: "o/r", number: 2, base: e.BASE, branch: "me/c", head: e.CHILD, conflicting: true, ...JSON.parse(e.EXTRA || "{}") }] }))))'; }
 expect "watcher never rebases a stacked PR" "$(conflicting me/p)" "[]"
 expect "watcher never rebases a PR in a GitHub stack" "$(EXTRA='{"stack":{"number":9}}' conflicting master)" "[]"
 expect "a stacked PR's head is untouched" "$(git -C "$W" ls-remote origin me/c | cut -f1)" "$CHILD_HEAD"
-# A push that rewrites a stacked PR's history is refused unless the PR conflicts or the owner ordered that rebase.
-g checkout -q me/c; g commit -q --amend -m "c amended"
-expect "ready-push refuses rewriting a stacked child" "$(rp | grep -c 'never rebased or restacked')" 1
-g checkout -q me/p; echo clash > "$W/c.txt"; g add c.txt; g commit -qm clash; g push -q origin me/p; g checkout -q me/c
+g rebase -q --onto origin/me/p "$OLD_P"
+expect "ready-push allows restacking a child onto its parent's new head" "$(rp | grep -c 'gates passed')" 1
+g checkout -q me/p; g commit -q --amend -m "p3 amended"; g push -qf origin me/p; g checkout -q me/c
+g rebase -q --onto origin/me/p "$(g rev-parse HEAD~1)"
+expect "ready-push allows restacking a child onto a rewritten parent" "$(rp | grep -c 'gates passed')" 1
+g push -qf origin me/c
+# Once the child sits on its parent's head, a rewrite that isn't a restack is refused unless it conflicts or was ordered.
+g commit -q --amend -m "c amended"
+expect "ready-push refuses rewriting a stacked child" "$(rp | grep -c 'without moving it onto')" 1
 expect "ready-push allows rewriting a child whose compile breaks on its parent" "$(READY_PUSH_COMPILE_FAILED=1 rp | grep -c 'gates passed')" 1
-expect "ready-push finds a conflict GitHub hasn't reported" "$(READY_PUSH_MERGEABLE=UNKNOWN rp | grep -c 'gates passed')" 1
-g checkout -q me/p; g reset -q --hard HEAD~1; g push -qf origin me/p; g checkout -q me/c
 expect "ready-push allows rewriting a conflicting stacked child" "$(READY_PUSH_MERGEABLE=CONFLICTING rp | grep -c 'gates passed')" 1
 printf '\n### 2026-12-01 23:00 PST\nRebase me/c onto the new parent.\n' >> "$GL/directives.md"
 expect "ready-push allows a rebase the owner ordered by branch" "$(rp | grep -c 'gates passed')" 1

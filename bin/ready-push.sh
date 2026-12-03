@@ -33,7 +33,18 @@ if [[ "$BASE" != "$DEFAULT" ]]; then
   [[ -z "$WHY" ]] || fail "$BRANCH is stacked on $BASE, but $WHY. Ask the lead to record the stack, or rebase onto $DEFAULT and retarget."
   run "git fetch --quiet origin $BASE"
 fi
-# A push that rewrites the branch's history is refused for a PR in a stack, unless it conflicts or the owner ordered it.
+# GitHub merges a stack in one go only when each branch contains the head of the PR below, so a stacked branch goes up
+# only on top of its base's current head, and moving it there is the one rewrite a stacked PR always may make.
+RESTACK=""
+if [[ "$BASE" != "$DEFAULT" ]] && run "git rev-parse --verify --quiet origin/$(printf %q "$BASE")" >/dev/null; then
+  run "git merge-base --is-ancestor origin/$(printf %q "$BASE") HEAD" \
+    || fail "$BRANCH doesn't contain the head of $BASE, the PR below it, so GitHub can't merge the stack in one go. Rebase onto it first: git rebase --onto origin/$BASE \$(git merge-base --fork-point origin/$BASE HEAD), then push with --force-with-lease. Every PR above this one then restacks onto this one's new head the same way"
+  if run "git fetch --quiet origin $(printf %q "$BRANCH")" 2>/dev/null && ! run "git merge-base --is-ancestor origin/$(printf %q "$BASE") origin/$(printf %q "$BRANCH")"; then
+    RESTACK=1
+  fi
+fi
+# A push that rewrites the branch's history is refused for a PR in a stack, unless it conflicts, restacks it onto the PR
+# below, or the owner ordered it.
 REWRITE=""
 if run "git fetch --quiet origin $(printf %q "$BRANCH")" 2>/dev/null && ! run "git merge-base --is-ancestor origin/$(printf %q "$BRANCH") HEAD"; then
   REWRITE=1
@@ -59,7 +70,7 @@ if run "git fetch --quiet origin $(printf %q "$BRANCH")" 2>/dev/null && ! run "g
     done
   fi
   CHILDREN=$( { gh pr list --repo "$GH_REPO" --base "$BRANCH" --state open --json number --jq '.[] | "#\(.number)"' 2>/dev/null || true; LIB 'print("\n".join(u.get("branch") for u in (lead_lib.load_state(sys.argv[2]) or {}).get("units", []) if u.get("stackOn") == sys.argv[3] and u.get("status") not in ("merged", "dropped", "closed")))' "$LEAD_DIR" "$BRANCH"; } | grep . | sort -u | paste -sd, - || true)
-  WHY=$(LIB 'print(lead_lib.rewrite_problem(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6], [c for c in sys.argv[7].split(",") if c], sys.argv[8] == "CONFLICTING", sys.argv[9]) or "")' "$LEAD_DIR" "$BRANCH" "$PR_NUM" "$BASE" "$DEFAULT" "$CHILDREN" "$MERGEABLE" "$GH_REPO")
+  WHY=$(LIB 'print(lead_lib.rewrite_problem(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6], [c for c in sys.argv[7].split(",") if c], sys.argv[8] == "CONFLICTING", sys.argv[9], sys.argv[10] == "1") or "")' "$LEAD_DIR" "$BRANCH" "$PR_NUM" "$BASE" "$DEFAULT" "$CHILDREN" "$MERGEABLE" "$GH_REPO" "$RESTACK")
   [[ -z "$WHY" ]] || fail "$WHY."
 fi
 # A base unit is what other units stack on, so it carries only the shared code they need (checks.json `basePaths`).

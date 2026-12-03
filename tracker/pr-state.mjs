@@ -35,7 +35,7 @@ const retry = (fn) => {
 };
 const gql = (query) => retry(() => JSON.parse(execFileSync('gh', ['api', 'graphql', '-f', `query=${query}`], { encoding: 'utf8', maxBuffer: 64 << 20 })));
 
-const PR_FIELDS = `id number title url state isDraft additions deletions baseRefName headRefName mergeable headRefOid
+const PR_FIELDS = `id number title url state isDraft additions deletions baseRefName baseRefOid headRefName mergeable headRefOid
   author { login }
   autoMergeRequest { enabledAt mergeMethod enabledBy { login } }
   reviewThreads(first: 100) { nodes { id isResolved comments(first: 1) { nodes { author { login } path } } } }
@@ -55,13 +55,26 @@ export function fetchPrs(refs, repo) {
   // GitHub answers a 502 when one query asks for too many PRs, so ask for them in batches.
   for (let start = 0; start < refs.length; start += FETCH_BATCH) {
     const batch = refs.slice(start, start + FETCH_BATCH);
-    const data = gql(`{ repository(owner: "${owner}", name: "${name}") { ${batch.map(field).join('\n')} } }`).data.repository;
+    const data = gql(`{ repository(owner: "${owner}", name: "${name}") { defaultBranchRef { name } ${batch.map(field).join('\n')} } }`).data.repository;
     batch.forEach((r, i) => {
       const v = data[`p${i}`];
-      out.push(v?.nodes ? v.nodes[0] ?? null : v);
+      const pr = v?.nodes ? v.nodes[0] ?? null : v;
+      if (pr?.state === 'OPEN' && pr.baseRefName !== data.defaultBranchRef?.name) { pr.behindBase = behindBase(repo, pr); }
+      out.push(pr);
     });
   }
   return out;
+}
+
+// How many of its base branch's commits a stacked PR's branch lacks. GitHub merges a stack in one go only when each
+// branch contains the head of the one below, so any number above 0 breaks the stack. null when GitHub can't say.
+function behindBase(repo, pr) {
+  try {
+    // baseRefOid can lag the base branch, so compare against the branch itself.
+    const c = JSON.parse(execFileSync('gh', ['api', `repos/${repo}/compare/${encodeURIComponent(pr.baseRefName)}...${pr.headRefOid}`, '--jq', '{behind_by, base: .base_commit.sha}'], { encoding: 'utf8' }));
+    pr.baseHead = c.base;
+    return c.behind_by;
+  } catch { return null; }
 }
 
 const isDone = (c) => (c.__typename === 'CheckRun' ? c.status === 'COMPLETED' : !['PENDING', 'EXPECTED'].includes(c.state));
@@ -124,6 +137,9 @@ export function classify(pr) {
 
   const actions = [];
   if (pr.mergeable === 'CONFLICTING') { actions.push(`conflicts with ${pr.baseRefName}`); }
+  if (pr.behindBase > 0) {
+    actions.push(`lacks the head of ${pr.baseRefName} (${(pr.baseHead ?? pr.baseRefOid).slice(0, 8)}), so its stack can't merge in one go: rebase onto it with \`git rebase --onto origin/${pr.baseRefName} $(git merge-base --fork-point origin/${pr.baseRefName} HEAD)\` and push with ready-push.sh --force-with-lease`);
+  }
   if (failed.static.length) { actions.push(`static checks failed: ${failed.static.join(', ')}`); }
   if (failed.test.length) { actions.push(`tests failed: ${failed.test.join(', ')}`); }
   if (openThreads.length) { actions.push(`${openThreads.length} unresolved thread(s): ${openThreads.map((t) => t.id).join(', ')}`); }

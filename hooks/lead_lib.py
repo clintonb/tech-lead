@@ -353,13 +353,13 @@ def stack_number(repo, pr):
     return int(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip().isdigit() else None
 
 
-def rewrite_problem(d, branch, pr, base, default, children, conflicting, repo=None):
-    """Why a history-rewriting push to `branch` is refused, or None. A PR in a stack, on a parent branch or with other
-    PRs on top, takes fixes as new commits: GitHub restacks it when the PR below merges, and a rewrite reruns CI and
-    review on every PR above. It may be rewritten only while it conflicts with its base, or when the owner's own
-    directive orders a rebase of that PR by number or branch."""
+def rewrite_problem(d, branch, pr, base, default, children, conflicting, repo=None, restack=False):
+    """Why a history-rewriting push to `branch` is refused, or None. A PR in a stack takes fixes as new commits, since a
+    rewrite reruns CI and review on every PR above. It may be rewritten while it conflicts with its base, when the
+    owner's own directive orders a rebase of that PR, or to restack it onto the current head of the PR below
+    (`restack`): GitHub merges a stack in one go only when each branch contains the head of the one below."""
     stacked = base != default or children
-    if not stacked or conflicting:
+    if not stacked or conflicting or restack:
         return None
     names = [re.escape(branch)] + ([rf"(?:pull/|#)?{pr}"] if pr else [])
     named = re.compile(rf"(?<![\w-])(?:{'|'.join(names)})(?![\w-])")
@@ -373,10 +373,11 @@ def rewrite_problem(d, branch, pr, base, default, children, conflicting, repo=No
     if any(MERGE_ORDER.search(t) and named.search(t) for t in orders) or (merging and pr and repo and stack_number(repo, pr) in merging):
         return None
     where = f"stacked on `{base}`" if base != default else f"the base of {', '.join(children)}"
-    return (f"`{branch}` is {where}, and this push rewrites its history. Stacked PRs are never rebased or restacked: "
-            "GitHub restacks them when the PR below merges, and a rewrite reruns CI and review on every PR above. "
-            f"origin/{branch} merges cleanly into `{base}`, so it needs no rebase: push your change as a new commit on top of "
-            f"origin/{branch}. Never ask {owner()} about a rebase. A PR that conflicts with its base may always be rebased")
+    return (f"`{branch}` is {where}, and this push rewrites its history without moving it onto `{base}`'s head. A rewrite "
+            "reruns CI and review on every PR above, so a fix goes up as a new commit on top of "
+            f"origin/{branch}. Rewrite a stacked branch only to restack it onto the current head of the PR below "
+            f"(`git rebase --onto origin/{base} <old head of {base}>`), or when it conflicts with its base. Never ask "
+            f"{owner()} about a rebase")
 
 
 def recorded_base(d, branch):

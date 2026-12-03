@@ -6,7 +6,7 @@ Hooks enforce the rules, so they hold after the conversation is compacted and wh
 
 - **Directives survive compaction.** Every message you type in a lead session goes into a ledger file, and the lead gets it back after every compaction.
 - **No orphaned PRs.** A tracker watcher checks GitHub every minute while the board is changing, every five minutes when it is quiet, and backs off while GitHub rate-limits the account. A worker can't stop while its PR is red. The lead can't start new work while a red PR has no running owner, and a PR that stays red escalates.
-- **Local checks before a push.** Workers push only through `ready-push.sh`, which runs the repo's static checks, refuses an unrecorded stacked base, and refuses a stacked branch that doesn't contain its parent's current head. The watcher restacks a child when its parent is force-pushed or squash-merged.
+- **Local checks before a push.** Workers push only through `ready-push.sh`, which runs the repo's static checks, refuses an unrecorded stacked base, and refuses a stacked branch that doesn't contain its parent's current head. It allows the rewrite that restacks a branch onto its parent's head, and the tracker shows a stacked PR red while its branch lacks that head.
 - **PR text passes a judge.** A Sonnet judge checks each PR title and body against your writing standard before `gh pr create`.
 - **The lead coordinates and never codes.** It can't push, open PRs, edit code or reply to review threads.
 
