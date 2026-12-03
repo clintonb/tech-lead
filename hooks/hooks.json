@@ -14,6 +14,9 @@
       { "matcher": "Bash|^mcp__.*github__(create_pull_request|update_pull_request)$", "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/pr-prose-gate.py\"" }] },
       { "matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/auto-merge-gate.py\"" }] }
     ],
+    "PermissionRequest": [
+      { "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/permission-log.py\"" }] }
+    ],
     "Stop": [
       { "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/lead-inbox-gate.py\"" }] }
     ],

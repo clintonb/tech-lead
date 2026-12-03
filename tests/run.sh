@@ -182,6 +182,9 @@ resumed >/dev/null
 expect "a resumed --agent lead keeps its lead dir without LEAD_PROJECT" "$(env -u LEAD_PROJECT bash -c "$(declare -f resumed); H='$H' resumed")" "$LEAD_PROJECT"
 SID="harness-test-sid"; mkdir -p "$TECH_LEAD_HOME/leads/.sessions"; echo "$LEAD_PROJECT" > "$TECH_LEAD_HOME/leads/.sessions/$SID"
 pres() { python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","session_id":sys.argv[1],"agent_type":sys.argv[2] or None,"tool_name":sys.argv[3],"tool_input":json.loads(sys.argv[4]),"cwd":"/tmp"}))' "$@"; }
+# An approval prompt in a lead session is logged and reaches the lead's inbox.
+printf '%s' "{\"hook_event_name\":\"PermissionRequest\",\"session_id\":\"$SID\",\"agent_type\":\"tech-lead:pr-worker\",\"agent_id\":\"w-x\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rm -rf gen/*\"},\"cwd\":\"/tmp\"}" | python3 "$H/permission-log.py"
+expect "an approval prompt is logged and reaches the lead" "$(grep -c 'rm -rf gen' "$TECH_LEAD_HOME/leads/permission-prompts.log") $(grep -c 'PROMPT w-x is waiting on an approval prompt for Bash: rm -rf gen/\*' "$LD/inbox/lead.log")" "1 1"
 check "/lead session edits repo code" deny role-gate.py "$(pres "$SID" "" Edit "$CODE")"
 check "/lead session writes its plan" allow role-gate.py "$(pres "$SID" "" Write "{\"file_path\":\"$CLAUDE_CONFIG_DIR/plans/p.md\"}")"
 check "/lead session spawns general-purpose" deny lead-fanout-gate.py "$(pres "$SID" "" Agent "$(spawn general-purpose 'do x')")"
