@@ -235,8 +235,8 @@ def rounds_gate(payload, cmd):
         f"Before requesting review {rounds + 1}, write {note}: every finding from every round, which ones you proved real "
         "(a failing spec, or the exact code path and inputs) and which you declined with evidence, how many live records each one "
         "affects (a count from production, not a reading of the code), what the real ones have in common, "
-        "and the design change that removes that cause instead of guarding each case. A finding no live record hits, and that the "
-        "reviewer won't drop, goes to the lead as a follow-up unit, not into this PR. Make that change, send the lead the file's path, "
+        "and the design change that removes that cause instead of guarding each case. A finding no live record hits gets the smallest "
+        "guard that fixes it, in this PR. Make that change, send the lead the file's path, "
         "then request the review."
     )
     return True
@@ -254,7 +254,7 @@ def growth_gate(d, number, unit, additions):
         return None
     return (f"#{number} has grown from {first} to {additions} added lines since its first review request. Review findings are "
             "pulling work into it that its brief didn't ask for. Send the lead the findings that grew it, with how many live records "
-            "each one affects. The lead moves them into a follow-up unit, or records the unit's `growthReason` in state.json, before "
+            "each one affects. The lead re-briefs a smaller design, or records the unit's `growthReason` in state.json, before "
             "you request another review.")
 
 
