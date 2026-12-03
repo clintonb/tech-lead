@@ -260,6 +260,15 @@ expect "check-head passes a repo with no checks" "$(ch | grep -c 'passed the sta
 expect "check-head never says to add a script" "$(ch | grep -ci 'in its own PR')" 0
 if [[ -f "$T/checks.bak" ]]; then cp "$T/checks.bak" "$TECH_LEAD_HOME/tech-lead/checks.json"; else rm "$TECH_LEAD_HOME/tech-lead/checks.json"; fi
 
+# Workers don't start whole-repo checks themselves, and a dead holder's check slot is reclaimed.
+check "worker runs a whole-repo typecheck" deny role-gate.py "$(pre pr-worker Bash '{"command":"cd ~/repo && pnpm typecheck 2>&1 | tail"}')"
+check "worker formats the whole repo" deny role-gate.py "$(pre pr-worker Bash '{"command":"pnpm format"}')"
+check "worker formats named files" allow role-gate.py "$(pre pr-worker Bash '{"command":"pnpm format src/a.ts"}')"
+mkdir -p "$TECH_LEAD_HOME/tech-lead/state/check-slots/1"; echo 999999 > "$TECH_LEAD_HOME/tech-lead/state/check-slots/1/pid"
+echo '{"o/docs": {"check": "echo SLOT-CHECK-RAN"}}' > "$TECH_LEAD_HOME/tech-lead/checks.json"
+expect "a dead holder's check slot is reclaimed" "$(TECH_LEAD_CHECK_SLOTS=1 timeout 20 bash "$ROOT/bin/check-head.sh" "$CR" 2>&1 | grep -c SLOT-CHECK-RAN)" 1
+rm -f "$TECH_LEAD_HOME/tech-lead/checks.json"
+
 # PR size: refused at create and ready, never at push, and only the lead's recorded sizeReason lets one through.
 sz() { python3 -c 'import sys, json; sys.path.insert(0, sys.argv[1]); import lead_lib; print(lead_lib.size_problem(sys.argv[2], "o/r", sys.argv[3], json.loads(sys.argv[4])) is not None)' "$H" "$LD" "$@"; }
 expect "PR over the size limit" "$(sz big '[["src/a.ts", 900], ["src/a.spec.ts", 400]]')" True

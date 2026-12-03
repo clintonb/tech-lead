@@ -546,6 +546,22 @@ PARALLEL_FLAGS = re.compile(r"(^|\s)(--maxWorkers[=\s]\S+|-w\s*\S+|-i|--runInBan
 MAX_SPECS = 12
 
 
+WHOLE_REPO_CHECK = re.compile(
+    r"(?:\b(?:pnpm|yarn|npm\s+run)\s+(?:run\s+)?(?:typecheck|lint|check-format|check|format)(?=\s*(?:$|[;&|)>]|2>))"
+    r"|\b(?:npx|pnpm|pnpm\s+exec)\s+(?:tsc|vue-tsc)\b|(?:^|[;&|(]\s*)tsc\b"
+    r"|\beslint\s+\.(?:\s|$)|\bprettier\b[^;&|]*\*\*/)", re.M)
+
+
+def whole_repo_check_problem(cmd):
+    """Why a worker's typecheck, lint or format run over the whole repo is refused, or None. Each takes every core, and
+    a dozen workers running them at once stall the machine. check-head.sh runs them with a machine-wide slot limit."""
+    if not WHOLE_REPO_CHECK.search(cmd):
+        return None
+    return (f"Whole-repo typecheck, lint and format runs take every core, and other workers share this machine. Run "
+            f"`{BIN}/check-head.sh <repo>` after you commit: it runs the repo's checks with at most a few running on the machine "
+            "at once. To format files, name them: `pnpm format <files>`. ready-push runs the checks before each push anyway.")
+
+
 def changed_files(repo):
     """Files the branch changed against the default branch, plus uncommitted and untracked ones, relative to the repo root."""
     def git(*a):

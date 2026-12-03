@@ -6,7 +6,8 @@ cd "${1:-.}"
 SHA=$(git rev-parse HEAD)
 MARKS="${TECH_LEAD_HOME:-$HOME/.claude}/tech-lead/state/checks"
 [[ -z "$(git status --porcelain --untracked-files=no)" ]] || { echo "check-head: commit or drop tracked changes first; the checks must see exactly what gets pushed" >&2; exit 1; }
-git fetch --quiet origin "$("$(dirname "$(realpath "$0")")/default-branch.sh" .)"
+DEF=$("$(dirname "$(realpath "$0")")/default-branch.sh" .)
+git fetch --quiet origin "$DEF"
 # The checks are, in order: a `check` command for the repo in checks.json, a lint:strict:changed script set, a
 # package.json `check` script, or an executable scripts/check or scripts/lint (the scripts-to-rule-them-all layout).
 has_script() { [[ -f package.json ]] && node -e 'process.exit(require("./package.json").scripts?.[process.argv[1]] ? 0 : 1)' "$1"; }
@@ -18,13 +19,31 @@ if [[ -f go.mod ]]; then
 fi
 SLUG=$(git config remote.origin.url | sed -E 's#^(https://github.com/|git@github.com:)##; s#\.git$##')
 DECLARED=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; print(lead_lib.repo_config(sys.argv[2]).get("check") or "")' "$(dirname "$(realpath "$0")")/../hooks" "$SLUG")
+# Whole-repo checks take every core, so the machine runs at most TECH_LEAD_CHECK_SLOTS of them at once and the rest wait.
+SLOTS="${TECH_LEAD_HOME:-$HOME/.claude}/tech-lead/state/check-slots"; MAX=${TECH_LEAD_CHECK_SLOTS:-2}; SLOT=""
+mkdir -p "$SLOTS"
+trap '[[ -z "$SLOT" ]] || rm -rf "$SLOT"' EXIT
+while [[ -z "$SLOT" ]]; do
+  for i in $(seq 1 "$MAX"); do
+    if mkdir "$SLOTS/$i" 2>/dev/null; then echo $$ > "$SLOTS/$i/pid"; SLOT="$SLOTS/$i"; break; fi
+    holder=$(cat "$SLOTS/$i/pid" 2>/dev/null || true)
+    if [[ -n "$holder" ]] && ! kill -0 "$holder" 2>/dev/null; then rm -rf "$SLOTS/$i"; fi
+  done
+  if [[ -z "$SLOT" ]]; then
+    [[ -n "${WAITED:-}" ]] || { echo "check-head: $MAX checks are already running on this machine; waiting for one to finish..." >&2; WAITED=1; }
+    sleep 5
+  fi
+done
+CHANGED_FILES=$( { git diff --name-only --diff-filter=d "origin/$DEF...HEAD"; } 2>/dev/null | while read -r f; do [[ -f "$f" ]] && echo "$f"; done || true)
 if [[ -n "$DECLARED" ]]; then
   bash -c "$DECLARED"
 elif has_script lint:strict:changed; then
   pnpm typecheck
   pnpm lint
   pnpm lint:strict:changed
-  pnpm check-format
+  # Only the branch's own files can have a format problem the default branch doesn't.
+  FMT=$(grep -E '\.(ts|yml|yaml)$' <<<"$CHANGED_FILES" || true)
+  [[ -z "$FMT" ]] || pnpm prettier --experimental-cli --check $FMT
 elif has_script check; then
   pnpm check
 elif [[ -x scripts/check || -x scripts/lint ]]; then
