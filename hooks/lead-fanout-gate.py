@@ -64,6 +64,9 @@ def main():
             f"Unit `{unit_id}` stacks on #{under_review['number']}, which is still in review and red. Work on top of it chases code that "
             f"keeps changing, and the reviewer raises the same gaps on both PRs. Set `{unit_id}` to `blocked` with `blockedOn` "
             f"#{under_review['number']} until it turns yellow, or fold the work into #{under_review['number']}'s unit.")
+    # Re-owning an orphan is how orphans get cleared, so it never waits on the others.
+    if unit.get("pr") and any(o.get("number") == unit["pr"] for o in view["orphans"]):
+        return
     orphans = [o for o in view["orphans"] if o.get("number") != unit.get("pr")]
     if orphans:
         listing = "\n".join(f"- #{o['number']} owner {o.get('owner') or 'none'}: {'; '.join(o['actions'])}" for o in orphans)
