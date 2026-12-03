@@ -44,6 +44,7 @@ It writes every line to `<lead-dir>/inbox/lead.log`, the only inbox anyone watch
 
 - `ORPHAN`: a blocker on a PR whose owner isn't running.
 - `READY`: a PR just turned yellow or green, once per head.
+- `NOPR`: a worker stopped without opening a PR. Read its last message. Drop the unit if it proved no change is needed, or re-brief it.
 - `PROMPT`: you or a worker is waiting on an approval prompt, and the line names the call. Tell the owner in one line, and change the step so it runs without a prompt. Every prompt is also logged to `~/.claude/leads/permission-prompts.log`.
 - `PUBLISH`: the tracker page failed to publish, so the owner's page is stale. Publish the file it names with the superset MCP `pages_publish` tool in that turn.
 - `STALE`, `ROUNDS`, `OVERLOADED`, `STUCK`, `CLOSED` and `SHUTDOWN`, covered below.

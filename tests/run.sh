@@ -174,6 +174,8 @@ go" merged)")"
 check "worker stops with no PR opened" block worker-stop-gate.py "$(stop tech-lead:pr-worker "$(mk "UNIT: fresh
 LEAD_DIR: $LD
 go" fresh)")"
+check "worker with no PR stops on its second try" allow worker-stop-gate.py "$(stop tech-lead:pr-worker "$T/fresh.jsonl")"
+if grep -q "NOPR fresh: its worker stopped without a PR" "$LD/inbox/lead.log"; then PASS=$((PASS+1)); echo "ok   the lead hears a worker stopped without a PR"; else FAILN=$((FAILN+1)); echo "FAIL nopr line"; fi
 check "other subagent types unaffected" allow worker-stop-gate.py "$(stop Explore "$(mk "UNIT: red
 LEAD_DIR: $LD" ex)")"
 

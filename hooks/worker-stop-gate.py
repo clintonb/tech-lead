@@ -55,7 +55,7 @@ def main():
         return
     name = payload.get("teammate_name")
     owned = [u for u in (state or {}).get("units", []) if u.get("id") == unit_id or (name and u.get("owner") == name)]
-    blockers = []
+    blockers, no_pr = [], []
     for unit in owned:
         if unit.get("kind") == "lab" or unit.get("status") in (*lead_lib.HOLD, *lead_lib.DONE):
             continue
@@ -69,9 +69,15 @@ def main():
             print(f"worker-stop-gate: could not read PR state for {ref} ({e}); skipping it", file=sys.stderr)
             continue
         if pr["state"] == "none":
-            blockers.append(f"No open PR for {ref}. Push through {lead_lib.BIN}/ready-push.sh and open the draft PR against the default branch.")
+            no_pr.append(unit["id"])
         elif pr["state"] == "red":
             blockers.append(f"PR #{pr['number']} is red:\n  - " + "\n  - ".join(pr["actions"]))
+    if no_pr and not blockers and no_pr_stop(d, no_pr, path):
+        return
+    if no_pr:
+        blockers.append(f"No open PR for {', '.join(no_pr)}. Push through {lead_lib.BIN}/ready-push.sh and open the draft PR against the default "
+                        "branch. If the unit needs no change (its premise was wrong), never open a PR to get past this: send the lead your "
+                        "evidence in one message, then stop again, and the lead drops the unit.")
     if blockers and stuck(d, unit_id, path, blockers):
         return
     if blockers:
@@ -82,6 +88,21 @@ def main():
             "and reply to and resolve every thread by ID. If a commit won't sign, commit unsigned (`git -c commit.gpgsign=false commit`). "
             "If something only the lead or owner can clear blocks you, tell the lead what it is.\n- " + "\n- ".join(blockers)
         )
+
+
+def no_pr_stop(d, units, path):
+    """True on the second stop of a worker whose units have no PR and nothing else blocking. The first stop is refused
+    with the choice of opening the PR or reporting that no change is needed. The second tells the lead to decide."""
+    mark = lead_lib.STATE / "stop-gate" / ("nopr-" + hashlib.sha256(f"{d}:{path}".encode()).hexdigest()[:16])
+    mark.parent.mkdir(parents=True, exist_ok=True)
+    if not mark.exists():
+        mark.write_text("1")
+        return False
+    (d / "inbox").mkdir(exist_ok=True)
+    with open(d / "inbox" / "lead.log", "a") as f:
+        f.write(f"{lead_lib.now_local()} NOPR {', '.join(units)}: its worker stopped without a PR. Read its last message: drop the unit "
+                "if it found no change is needed, or re-brief it.\n")
+    return True
 
 
 def stuck(d, unit_id, path, blockers):
