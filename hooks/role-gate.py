@@ -214,8 +214,11 @@ def rounds_gate(payload, cmd):
         return
     try:
         pr = lead_lib.pr_state(repo, number)
-    except Exception:
-        return
+    except Exception as e:
+        lead_lib.deny(f"Couldn't read #{number}'s review rounds from GitHub ({str(e).strip()[:160] or type(e).__name__}), so the "
+                      "review request can't be checked. If GitHub's rate limit is spent, wait for its reset "
+                      "(`gh api rate_limit --jq .resources.graphql.reset`), then request the review again.")
+        return True
     rounds = pr.get("reviewRounds", 0)
     why = skill_gate(d, number, transcript, rounds)
     if why:

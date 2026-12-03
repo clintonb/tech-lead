@@ -458,6 +458,12 @@ expect "a replacement worker inherits the credit" "$(verdict "$(ask_review 6)")"
 expect "round 3 without the analysis still denied" "$(verdict "$(ask_review 3)")" deny
 expect "a PR that tripled since its first review request" "$(verdict "$(ask_review 6 450)")" deny
 expect "a PR that grew a little" "$(verdict "$(ask_review 6 350)")" allow
+ask_api_review() {
+  printf '%s' "$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","agent_type":"tech-lead:pr-worker","tool_name":"Bash","tool_input":{"command":"gh api repos/o/r/issues/4242/comments -f body=\"@rb review\" --jq .html_url"},"agent_transcript_path":sys.argv[1],"cwd":"/tmp"}))' "$QW")" \
+    | CLAUDE_PLUGIN_OPTION_REVIEW_BOT=rb CLAUDE_PLUGIN_OPTION_REVIEW_REQUEST="@rb review" TECH_LEAD_TEST_PR_STATE="$1" python3 "$H/role-gate.py" 2>/dev/null
+}
+expect "a review request through gh api is gated too" "$(verdict "$(ask_api_review '{"reviewRounds":7,"additions":100}')")" deny
+expect "a review request is refused when GitHub can't be read" "$(verdict "$(ask_api_review 'rate limited')")" deny
 python3 - "$LD/state.json" <<'PY'
 import json, sys
 p = sys.argv[1]; s = json.load(open(p))
