@@ -513,4 +513,16 @@ check "a package script with a capped runner is allowed" allow heavy-run-gate.py
 check "git commands are allowed" allow heavy-run-gate.py "$(HB 'git fetch origin & git status')"
 TECH_LEAD_TEST_PRESSURE=4 check "a typecheck under critical memory pressure is denied" deny heavy-run-gate.py "$(HB 'pnpm typecheck')"
 TECH_LEAD_TEST_PRESSURE=4 check "git under critical memory pressure is allowed" allow heavy-run-gate.py "$(HB 'git log -1')"
+# A crash leaves a forwarder's relay hook behind; the monitor removes only hooks it recorded, then reconnects.
+mkdir -p "$T/orphan" "$TECH_LEAD_HOME/tech-lead/events"
+cat > "$T/orphan/gh" <<'SH'
+#!/bin/sh
+case "$*" in
+  "api repos/o/r/hooks") echo '[{"id":5,"config":{"url":"https://webhook-forwarder.github.com/hook"}},{"id":6,"config":{"url":"https://ci.example.com"}},{"id":7,"config":{"url":"https://webhook-forwarder.github.com/hook"}}]' ;;
+  *DELETE*) echo "$*" >> "$(dirname "$0")/deleted" ;;
+esac
+SH
+chmod +x "$T/orphan/gh"; echo '{"o/r":[5]}' > "$TECH_LEAD_HOME/tech-lead/events/hooks.json"
+expect "a leftover relay hook this machine made is removed, others stay" "$(TECH_LEAD_EVENTS_GH="$T/orphan/gh" M="$ROOT/tracker/events.mjs" node -e 'import(process.env.M).then(m => console.log(m.clearOrphanHooks("o/r")))'; cat "$T/orphan/deleted")" "1
+api -X DELETE repos/o/r/hooks/5"
 echo "---- $PASS passed, $FAILN failed"; exit $FAILN

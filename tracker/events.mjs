@@ -13,6 +13,39 @@ export const EVENTS_DIR = join(DATA, 'events');
 export const EVENTS = join(EVENTS_DIR, 'events.jsonl');
 export const STATUS = join(EVENTS_DIR, 'status.json');
 const PID = join(EVENTS_DIR, 'daemon.pid');
+// The relay hook each forwarder created, by repo. A forwarder killed without its exit cleanup (a crash, a hard reset)
+// leaves its hook behind, and GitHub then refuses every new forwarder for that repo with "Hook already exists".
+const HOOKS = join(EVENTS_DIR, 'hooks.json');
+const RELAY = /webhook-forwarder\.github\.com/;
+const GH = process.env.TECH_LEAD_EVENTS_GH || 'gh';
+
+const relayHooks = (repo) => JSON.parse(execFileSync(GH, ['api', `repos/${repo}/hooks`], { encoding: 'utf8', timeout: 30e3 }))
+  .filter((h) => RELAY.test(h.config?.url ?? ''));
+
+// Records the relay hook a just-connected forwarder created, so it can be removed if the forwarder dies uncleanly.
+export function rememberHook(repo) {
+  const newest = relayHooks(repo).sort((a, b) => b.id - a.id)[0];
+  if (!newest) { return null; }
+  const all = readJson(HOOKS, {});
+  all[repo] = [...new Set([...(all[repo] ?? []), newest.id])];
+  writeFileSync(HOOKS, JSON.stringify(all));
+  return newest.id;
+}
+
+// Deletes the relay hooks this machine's forwarders created for the repo and no live forwarder holds. Returns how many.
+export function clearOrphanHooks(repo) {
+  const all = readJson(HOOKS, {});
+  const mine = new Set(all[repo] ?? []);
+  let n = 0;
+  for (const h of relayHooks(repo)) {
+    if (!mine.has(h.id)) { continue; }
+    execFileSync(GH, ['api', '-X', 'DELETE', `repos/${repo}/hooks/${h.id}`], { stdio: 'ignore', timeout: 30e3 });
+    n++;
+  }
+  delete all[repo];
+  writeFileSync(HOOKS, JSON.stringify(all));
+  return n;
+}
 const PORT = Number(process.env.TECH_LEAD_EVENTS_PORT || 47311);
 const KINDS = ['pull_request', 'pull_request_review', 'pull_request_review_comment', 'pull_request_review_thread', 'issue_comment', 'check_suite', 'status'];
 const ROTATE_BYTES = 20 << 20;
@@ -108,7 +141,11 @@ function main() {
     f.child = spawn('gh', ['webhook', 'forward', `--repo=${repo}`, `--events=${KINDS.join(',')}`, `--url=http://127.0.0.1:${PORT}/`], { stdio: ['ignore', 'pipe', 'pipe'] });
     const seen = (chunk) => {
       const text = String(chunk);
-      if (/Forwarding Webhook events/i.test(text)) { f.connected = true; f.since = new Date().toISOString(); f.failures = 0; status(); log(`forwarding ${repo}`); }
+      if (/Forwarding Webhook events/i.test(text)) {
+        f.connected = true; f.since = new Date().toISOString(); f.failures = 0; status(); log(`forwarding ${repo}`);
+        try { rememberHook(repo); } catch (err) { log(`${repo}: couldn't record its hook: ${err.message}`); }
+      }
+      if (/already exists/i.test(text)) { f.orphan = true; }
       if (/error|already exists|forbidden/i.test(text)) { log(`${repo}: ${text.trim().slice(0, 300)}`); }
     };
     f.child.stdout.on('data', seen);
@@ -117,6 +154,14 @@ function main() {
       f.connected = false;
       status();
       if (f.stopped) { return; }
+      if (f.orphan) {
+        f.orphan = false;
+        try {
+          const n = clearOrphanHooks(repo);
+          if (n) { log(`${repo}: removed ${n} hook(s) a dead forwarder left behind, restarting now`); setTimeout(() => start(repo), RESTART_MS[0]); return; }
+          log(`${repo}: the existing relay hook isn't one this machine created, so it stays`);
+        } catch (err) { log(`${repo}: couldn't clear the leftover hook: ${err.message}`); }
+      }
       if (Date.now() - f.startedAt < 60e3) { f.failures++; }
       const wait = RESTART_MS[Math.min(f.failures, RESTART_MS.length - 1)];
       log(`${repo} forwarder exited (${code}), restarting in ${wait / 1000}s`);
