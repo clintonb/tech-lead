@@ -549,6 +549,15 @@ SH
 chmod +x "$T/orphan/gh"; echo '{"o/r":[5]}' > "$TECH_LEAD_HOME/tech-lead/events/hooks.json"
 expect "a leftover relay hook this machine made is removed, others stay" "$(TECH_LEAD_EVENTS_GH="$T/orphan/gh" M="$ROOT/tracker/events.mjs" node -e 'import(process.env.M).then(m => console.log(m.clearOrphanHooks("o/r")))'; cat "$T/orphan/deleted")" "1
 api -X DELETE repos/o/r/hooks/5"
+# A force push through ready-push.sh on a unit's own branch needs no approval.
+PA="$T/pa"; git init -q "$PA"; git -C "$PA" -c user.email=t@t -c user.name=t -c commit.gpgsign=false commit -q --allow-empty -m i; git -C "$PA" checkout -q -b me/unit-a
+PL="$TECH_LEAD_HOME/leads/push-allow"; mkdir -p "$PL"; echo '{"units":[{"id":"a","branch":"me/unit-a","status":"open"}]}' > "$PL/state.json"
+check "a worker's force push through ready-push on its unit's branch needs no approval" approve push-allow.py "$(WB "cd $PA && ready-push.sh $PA $PL --force-with-lease 2>&1 | tail -5" /)"
+check "a force push with git directly still asks" allow push-allow.py "$(WB "cd $PA && git push --force-with-lease" /)"
+check "ready-push chained with another command still asks" allow push-allow.py "$(WB "cd $PA && ready-push.sh $PA $PL --force-with-lease && gh pr merge 1" /)"
+check "ready-push with extra git push arguments still asks" allow push-allow.py "$(WB "ready-push.sh $PA $PL --force-with-lease origin main" /)"
+git -C "$PA" checkout -q -b me/other
+check "a branch no unit owns still asks" allow push-allow.py "$(WB "ready-push.sh $PA $PL --force-with-lease" /)"
 # Handoff: a successor takes the project, the old lead is refused, and its terminal closes.
 HP="handoff-test"; HD="$TECH_LEAD_HOME/leads/$HP"; mkdir -p "$HD" "$CLAUDE_CONFIG_DIR/sessions" "$CLAUDE_CONFIG_DIR/projects/p" "$T/pd"
 echo '{"title":"t","repo":"o/r","units":[{"id":"u1","pr":7,"branch":"me/h1","status":"open","owner":"w1"}]}' > "$HD/state.json"
