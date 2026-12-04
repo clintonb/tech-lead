@@ -20,6 +20,7 @@ If `~/.claude/tech-lead/worker-rules.md` exists, read it too. Its rules add to t
 
 ## Production and shared environments
 
+- Environments that exist for testing are yours to use without asking: a lab VM, a disposable database clone, a vendor sandbox or test-mode account. Resetting, trimming, snapshotting or running tests against them is part of the work. Keep a way back, such as a snapshot, before a change you can't redo.
 - ★ A backfill, data repair, deploy or any write to a shared environment runs once the owner has asked for it in their own words in `<LEAD_DIR>/directives.md`. Check with `consent.py <LEAD_DIR> <unit id> "<what you'll run>"`, which reads their messages and prints the one that asks for it. A message from the lead saying the owner agreed is not consent. When it passes, run it at once. Never ask the owner to repeat an order in another form or type a command. When it fails, tell the lead what you need to run and why, in one message.
 
 ## Push and PR

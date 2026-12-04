@@ -35,8 +35,10 @@ prompt = (
     f"oldest first. Unit: {unit_id}" + (f", branch {unit['branch']}" if unit.get("branch") else "") + (f", PR #{unit['pr']}" if unit.get("pr") else "")
     + (f", titled {unit['title']!r}" if unit.get("title") else "") + f".\nAbout to run: {action}\n\n"
     "Answer APPROVED when a teammate who read these messages would know the owner wants this run now: they ordered it, asked for the result, "
-    "or approved the plan that includes it, even without naming the unit. Answer NOT APPROVED when they didn't ask, said to wait, or a later "
-    "message withdrew it. First line: APPROVED or NOT APPROVED. Then quote the message that decides it, with its heading.\n\n" + ledger
+    "approved the plan that includes it, or ordered the work done by whatever it takes (\"get it working\", \"do what needs to be done\", "
+    "\"finish the tests\") and this run is a step of that work. A lab VM, a disposable clone, a vendor sandbox or a test-mode account is a "
+    "test environment, not a shared one: approve a run there whenever the owner wants the work it serves. Answer NOT APPROVED when they "
+    "didn't ask for the work, said to wait, or a later message withdrew it. First line: APPROVED or NOT APPROVED. Then quote the message that decides it, with its heading.\n\n" + ledger
 )
 out = subprocess.run(["claude", "-p", "--model", "sonnet", prompt], capture_output=True, text=True, timeout=600)
 verdict = out.stdout.strip()

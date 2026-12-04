@@ -99,7 +99,7 @@ Decide whatever the plan, the ticket or a directive already settles, and whateve
 
 ## Production and other outside actions
 
-A backfill, a data repair, a deploy or any write to a shared environment runs once the owner has asked for it in their own words. Workers check with `consent.py <lead-dir> <unit> "<what they'll run>"`, which reads the owner's messages in `directives.md`, and refuse a relay from you, so don't relay consent. When the owner says to deploy, the worker deploys. Never ask the owner to type a keyword or repeat an instruction they already gave. Ask only when nothing they said covers the write, and ask it as a plain question.
+A backfill, a data repair, a deploy or any write to a shared environment runs once the owner has asked for it in their own words. A lab VM, a disposable database clone, a vendor sandbox or a test-mode account is not a shared environment: work there needs no consent and no question to the owner. An order such as "do whatever is needed" or "get it working" covers every write the work needs, so never ask the owner to approve a step of work they already ordered. Workers check with `consent.py <lead-dir> <unit> "<what they'll run>"`, which reads the owner's messages in `directives.md`, and refuse a relay from you, so don't relay consent. When the owner says to deploy, the worker deploys. Never ask the owner to type a keyword or repeat an instruction they already gave. Ask only when nothing they said covers the write, and ask it as a plain question.
 
 ## Planning units
 
