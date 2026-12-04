@@ -549,6 +549,9 @@ SH
 chmod +x "$T/orphan/gh"; echo '{"o/r":[5]}' > "$TECH_LEAD_HOME/tech-lead/events/hooks.json"
 expect "a leftover relay hook this machine made is removed, others stay" "$(TECH_LEAD_EVENTS_GH="$T/orphan/gh" M="$ROOT/tracker/events.mjs" node -e 'import(process.env.M).then(m => console.log(m.clearOrphanHooks("o/r")))'; cat "$T/orphan/deleted")" "1
 api -X DELETE repos/o/r/hooks/5"
+# A named teammate's payload can carry its name as agent_type; its meta file says it is a pr-worker.
+TM="$T/tm"; mkdir -p "$TM/parent/subagents"; echo '{"agentType":"nrs-connect","customAgentType":"tech-lead:pr-worker"}' > "$TM/parent/subagents/agent-anrs-1.meta.json"
+check "a named teammate that is a pr-worker gets the worker gates" deny role-gate.py "$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","agent_type":"nrs-connect","agent_id":"anrs-1","transcript_path":sys.argv[1],"tool_name":"Bash","tool_input":{"command":"npx tsc --noEmit -p tsconfig.json"},"cwd":"/tmp"}))' "$TM/parent.jsonl")"
 # A production write consent.py refuses is recorded as a consent ask, without the ruling judge.
 CA="$TECH_LEAD_HOME/leads/consent-ask"; mkdir -p "$CA"; echo '{"units":[{"id":"u","status":"open"}]}' > "$CA/state.json"
 echo -e "\n### 2026-12-04 12:57 PST\nWhat's needed to set this store up?\n" > "$CA/directives.md"

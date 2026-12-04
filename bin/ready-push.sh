@@ -93,7 +93,8 @@ FREE_KB=$(df -k "$REPO" | awk 'NR==2 {print $4}')
 if [[ -n "$REWRITE" ]]; then
   echo "ready-push: $BRANCH, base $BASE. A rebase changes no code of its own, so it pushes now and CI runs the checks." >&2
 elif [[ -n "$SMALL" ]]; then
-  echo "ready-push: $BRANCH, base $BASE. $SMALL changed lines since the last push, so it pushes now and CI runs the checks." >&2
+  echo "ready-push: $BRANCH, base $BASE. $SMALL changed lines since the last push, so it typechecks, pushes, and leaves lint and format to CI." >&2
+  CHECK_MODE=typecheck "$HERE/check-head.sh" "$REPO" || fail "typecheck failed; fix it before pushing"
 elif (( FREE_KB < 3 * 1024 * 1024 )); then
   echo "ready-push: under 3 GiB free, so the static checks can't run. Pushing without them. CI will run them." >&2
 else

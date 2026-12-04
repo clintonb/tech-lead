@@ -11,7 +11,7 @@ import lead_lib  # noqa: E402
 
 def main():
     payload = lead_lib.read_input()
-    if lead_lib.bare(payload.get("agent_type")) != lead_lib.WORKER_AGENT:
+    if lead_lib.role(payload) != lead_lib.WORKER_AGENT:
         return
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "SubagentStart", "additionalContext": (
         f"tech-lead settings. {lead_lib.settings_text()} Post exactly that review request comment after each push, and start every "

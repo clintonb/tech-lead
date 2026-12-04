@@ -35,6 +35,12 @@ while [[ -z "$SLOT" ]]; do
   fi
 done
 CHANGED_FILES=$( { git diff --name-only --diff-filter=d "origin/$DEF...HEAD"; } 2>/dev/null | while read -r f; do [[ -f "$f" ]] && echo "$f"; done || true)
+# A small push skips lint and format but still typechecks: a 20-line change can break types as easily as a large one.
+if [[ "${CHECK_MODE:-}" == typecheck ]]; then
+  if grep -qE '\.(ts|tsx|mts|cts)$' <<<"$CHANGED_FILES" && has_script typecheck; then pnpm typecheck; fi
+  echo "check-head: $SHA typechecks" >&2
+  exit 0
+fi
 if [[ -n "$DECLARED" ]]; then
   bash -c "$DECLARED"
 elif has_script lint:strict:changed; then

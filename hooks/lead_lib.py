@@ -175,9 +175,24 @@ def session_project(payload):
     return (p.read_text().strip() or None) if p and p.is_file() else None
 
 
+def spawned_type(payload):
+    """The agent type a subagent was spawned as, from its meta file. A named teammate's hook payload can carry its name
+    as agent_type (`nrs-connect`), which hides that it is a pr-worker."""
+    aid, main = (payload or {}).get("agent_id"), (payload or {}).get("transcript_path")
+    if not aid or not main:
+        return None
+    try:
+        meta = json.loads((pathlib.Path(main).with_suffix("") / "subagents" / f"agent-{aid}.meta.json").read_text())
+    except (OSError, ValueError):
+        return None
+    return bare(meta.get("customAgentType") or meta.get("spawnedAgentType"))
+
+
 def role(payload):
     """agent_type for --agent sessions, subagents and teammates; tech-lead for a main session switched with `/lead`."""
     kind = bare((payload or {}).get("agent_type"))
+    if kind and kind not in (LEAD_AGENT, WORKER_AGENT):
+        kind = spawned_type(payload) or kind
     if kind:
         return kind
     return LEAD_AGENT if session_project(payload) else None

@@ -20,7 +20,7 @@ def main():
         return
     args = payload.get("tool_input") or {}
     what = args.get("command") or args.get("file_path") or json.dumps(args)[:300]
-    who = lead_lib.bare(payload.get("agent_type")) or "lead"
+    who = lead_lib.role(payload) or "lead"
     entry = {"at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), "session": payload.get("session_id"),
              "agent": payload.get("agent_id") or who, "tool": payload.get("tool_name"), "input": what[:2000]}
     lead_lib.LEADS.mkdir(parents=True, exist_ok=True)
