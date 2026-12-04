@@ -17,6 +17,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -58,6 +59,37 @@ def paradev_ids(pid):
     ws = re.search(r"\bPARADEV_WORKSPACE_ID=(\S+)", env)
     term = re.search(r"\bPARADEV_TERMINAL_ID=(\S+)", env)
     return (ws.group(1), term.group(1)) if ws and term else (None, None)
+
+
+def claude_command(project):
+    """The owner's Paradev `claude` preset with its standing flags, minus the prompt flags.
+
+    A terminal, not `agents create`: the preset's prompt flags may start Claude in plan mode, where the new lead plans and
+    asks instead of taking over.
+    """
+    try:
+        rows = json.loads(run(PARADEV, "agents", "list", "--local", "--json"))
+        rows = rows if isinstance(rows, list) else rows.get("agents") or rows.get("result") or []
+        preset = next(r for r in rows if r.get("presetId") == "claude")
+        words = [preset.get("command") or "claude", *preset.get("args", [])]
+    except (RuntimeError, StopIteration, ValueError, AttributeError):
+        words = ["claude"]
+    return shlex.join([*words, f"/tech-lead:lead {project}"])
+
+
+def other_leads(project, keep):
+    """Running sessions besides `keep` that were switched to lead this project."""
+    rows = []
+    for f in (lead_lib.LEADS / ".sessions").glob("*"):
+        try:
+            mapped = f.read_text().strip()
+        except OSError:
+            continue
+        if mapped == project and f.name != keep:
+            row = session_row(f.name)
+            if row:
+                rows.append((f.name, row))
+    return rows
 
 
 def worktrees(repo_hint):
@@ -130,10 +162,8 @@ def main():
     with open(d / "handoff.md", "a") as f:
         f.write(f"\n\n## Units at handoff ({stamp}, from session {old})\n\n" + ("\n".join(unit_lines(state, row.get("cwd") or os.getcwd())) or "(none open)") + "\n")
 
-    # A terminal, not `agents create`: the owner's agent preset may start Claude in plan mode, where the new lead plans
-    # and asks instead of taking over.
     created = json.loads(run(PARADEV, "terminals", "create", "--local", "--json", "--workspace", workspace,
-                             "--cwd", row.get("cwd") or os.getcwd(), "--command", f"claude '/tech-lead:lead {project}'"))
+                             "--cwd", row.get("cwd") or os.getcwd(), "--command", claude_command(project)))
     print(f"{stamp} started a successor for {project}: {json.dumps(created)[:300]}", flush=True)
 
     deadline = time.time() + CLAIM_TIMEOUT_S
@@ -145,9 +175,19 @@ def main():
         print(f"RESTART {project}: the successor didn't take the project within {CLAIM_TIMEOUT_S // 60} minutes, so the old lead stays open.")
         sys.exit(1)
 
+    successor = lead_lib.holder(d)
     run(PARADEV, "terminals", "close", "--local", "--workspace", workspace, "--terminal", terminal)
     (lead_lib.LEADS / ".sessions" / old).unlink(missing_ok=True)
-    print(f"Handed off {project}: session {lead_lib.holder(d)} leads it, and the old lead's terminal is closed.")
+    # An older lead left running by an earlier restart still drives its own workers, against the same worktrees and clones.
+    for sid, other in other_leads(project, successor):
+        ws, term = paradev_ids(other["pid"])
+        if ws:
+            run(PARADEV, "terminals", "close", "--local", "--workspace", ws, "--terminal", term)
+            (lead_lib.LEADS / ".sessions" / sid).unlink(missing_ok=True)
+            print(f"Closed {project}'s older lead session {sid} too.")
+        else:
+            print(f"RESTART {project}: older lead session {sid} is still running outside Paradev. Close it by hand.")
+    print(f"Handed off {project}: session {successor} leads it, and the old lead's terminal is closed.")
 
 
 if __name__ == "__main__":
