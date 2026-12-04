@@ -9,6 +9,7 @@ project, then closes the old lead's terminal, which stops its workers too.
 --check only says whether the lead can be replaced automatically (exit 0) or not (exit 2).
 Run from inside the old lead, it detaches, since closing that terminal ends the process that started it.
 Exit 2: the lead isn't a Paradev session on this machine, so the owner has to restart it.
+Exit 3: no session leads the project on this machine, so there is nothing to replace.
 """
 import datetime
 import glob
@@ -101,8 +102,8 @@ def main():
     old = lead_lib.holder(d) or session.get("session_id")
     row = session_row(old) if old else None
     if not row:
-        print(f"RESTART {project}: its lead session {old or '?'} isn't running on this machine. Start one with `/tech-lead:lead {project}`.")
-        sys.exit(2)
+        print(f"NOT RUNNING {project}: no session leads it on this machine.")
+        sys.exit(3)
     workspace, terminal = paradev_ids(row["pid"])
     if not workspace:
         print(f"RESTART {project}: its lead isn't a Paradev session, so it can't be replaced automatically. Start one with `/tech-lead:lead {project}`.")

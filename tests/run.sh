@@ -581,5 +581,5 @@ expect "handoff.md keeps the lead's note and gains each open unit" "$(grep -c 'W
 expect "the successor is told to read the handoff" "$(grep -c 'Read .*handoff.md before anything else' "$T/pd/lead-mode.out")" 1
 expect "the successor's transcript feeds the tracker" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["session_id"])' "$HD/session.json")" new-sid
 kill $OLDPID 2>/dev/null
-expect "a lead that isn't running is left for the owner" "$(TECH_LEAD_PARADEV="$T/pd/paradev" python3 "$ROOT/bin/handoff.py" "$HP" >/dev/null 2>&1; echo $?)" 2
+expect "a lead that isn't running has nothing to replace" "$(TECH_LEAD_PARADEV="$T/pd/paradev" python3 "$ROOT/bin/handoff.py" "$HP" >/dev/null 2>&1; echo $?)" 3
 echo "---- $PASS passed, $FAILN failed"; exit $FAILN
