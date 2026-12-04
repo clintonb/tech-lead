@@ -50,7 +50,7 @@ def main():
             if on:
                 print(f"Unattended mode is on for every lead. Don't ask {lead_lib.owner()} anything until it's off. Decide each open question "
                       f"yourself, record it with `{lead_lib.BIN / 'decide.py'} {d} \"<question>\" \"<decision>\" \"<why>\" [--pr <url>]`, and keep every unit moving. "
-                      "Production writes and deploys still need the owner's consent, so record those as open asks instead.")
+                      "Production writes and deploys still need the owner's consent: record each one consent.py refused with `ask.py <lead-dir> --consent <unit> \"<the write>\"`.")
             else:
                 pending = [x for x in lead_lib.load_decisions(d) if not x.get("reviewedAt")]
                 listing = "\n".join(f"- {x['id']}: {x['question']} -> {x['decision']} ({x['why']})" for x in pending)

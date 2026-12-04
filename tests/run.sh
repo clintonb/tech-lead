@@ -549,6 +549,11 @@ SH
 chmod +x "$T/orphan/gh"; echo '{"o/r":[5]}' > "$TECH_LEAD_HOME/tech-lead/events/hooks.json"
 expect "a leftover relay hook this machine made is removed, others stay" "$(TECH_LEAD_EVENTS_GH="$T/orphan/gh" M="$ROOT/tracker/events.mjs" node -e 'import(process.env.M).then(m => console.log(m.clearOrphanHooks("o/r")))'; cat "$T/orphan/deleted")" "1
 api -X DELETE repos/o/r/hooks/5"
+# A production write consent.py refuses is recorded as a consent ask, without the ruling judge.
+CA="$TECH_LEAD_HOME/leads/consent-ask"; mkdir -p "$CA"; echo '{"units":[{"id":"u","status":"open"}]}' > "$CA/state.json"
+echo -e "\n### 2026-12-04 12:57 PST\nWhat's needed to set this store up?\n" > "$CA/directives.md"
+TECH_LEAD_CONSENT_JUDGE=off python3 "$ROOT/bin/ask.py" "$CA" --consent u "Connect store 1 in production" >/dev/null 2>&1
+expect "a refused production write is recorded as a consent ask" "$(python3 -c 'import json,sys; a=json.load(open(sys.argv[1]))[-1]; print(a["kind"], a["status"])' "$CA/asks.json")" "consent open"
 # A force push through ready-push.sh on a unit's own branch needs no approval.
 PA="$T/pa"; git init -q "$PA"; git -C "$PA" -c user.email=t@t -c user.name=t -c commit.gpgsign=false commit -q --allow-empty -m i; git -C "$PA" checkout -q -b me/unit-a
 PL="$TECH_LEAD_HOME/leads/push-allow"; mkdir -p "$PL"; echo '{"units":[{"id":"a","branch":"me/unit-a","status":"open"}]}' > "$PL/state.json"

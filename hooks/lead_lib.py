@@ -543,14 +543,14 @@ def save_asks(d, asks):
     tmp.replace(p)
 
 
-def record_ask(d, text):
+def record_ask(d, text, kind=None):
     """Adds a question the lead asked its owner to asks.json, unless an open one has the same text. Returns the entry."""
     asks = load_asks(d)
     same = next((a for a in asks if a["status"] == "open" and _plain(a["text"]) == _plain(text)), None)
     if same:
         return same
     a = {"id": f"a{len(asks) + 1}", "asked": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-         "text": " ".join(text.split()), "status": "open"}
+         "text": " ".join(text.split()), "status": "open", **({"kind": kind} if kind else {})}
     asks.append(a)
     save_asks(d, asks)
     return a

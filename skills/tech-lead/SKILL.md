@@ -94,7 +94,7 @@ Decide whatever the plan, the ticket or a directive already settles, and whateve
   - Decide every open question yourself, with the simplest rule consistent with their rulings.
   - Record each decision with `decide.py <lead-dir> "<question>" "<decision>" "<why>" [--pr <url>]`. The tracker lists it under "Decided while you were away" until they review it. Say it in the PR too.
   - Never hold a PR, a review thread or a unit "pending" them. Hooks refuse AskUserQuestion, a reply that asks them for a decision, and a message that parks a worker on them.
-  - Production writes and deploys still need their consent. Record those with ask.py and keep the rest moving.
+  - Production writes and deploys still need their consent. Record each one a worker's consent.py refused with `ask.py <lead-dir> --consent <unit> "<the write>"`, which skips the ruling check, and keep the rest moving.
   - When they type `unattended off`, list your decisions in one message, each with its PR link. Run `decide.py <lead-dir> --reviewed all` once they've seen them.
 
 ## Production and other outside actions

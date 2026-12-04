@@ -17,6 +17,7 @@ import lead_lib  # noqa: E402
 if len(sys.argv) not in (3, 4):
     sys.exit(__doc__)
 d, unit_id = sys.argv[1], sys.argv[2]
+JUDGES = 2
 action = sys.argv[3] if len(sys.argv) == 4 else "deploy it or run its write to a shared environment"
 found = lead_lib.prod_consent(d, unit_id)
 if found:
@@ -38,12 +39,25 @@ prompt = (
     "approved the plan that includes it, or ordered the work done by whatever it takes (\"get it working\", \"do what needs to be done\", "
     "\"finish the tests\") and this run is a step of that work. A lab VM, a disposable clone, a vendor sandbox or a test-mode account is a "
     "test environment, not a shared one: approve a run there whenever the owner wants the work it serves. Answer NOT APPROVED when they "
-    "didn't ask for the work, said to wait, or a later message withdrew it. First line: APPROVED or NOT APPROVED. Then quote the message that decides it, with its heading.\n\n" + ledger
+    "didn't ask for the work, said to wait, or a later message withdrew it. A question is not an order: \"what's needed to set this up?\" "
+    "or \"can we run this in production?\" asks for information, not for the write. A production write needs a message that tells the lead "
+    "to do it or to do work that can't finish without it. First line: APPROVED or NOT APPROVED. Then quote the message that decides it, with its heading.\n\n" + ledger
 )
-out = subprocess.run(["claude", "-p", "--model", "sonnet", prompt], capture_output=True, text=True, timeout=600)
-verdict = out.stdout.strip()
-if out.returncode or not verdict:
-    print(f"consent: the judge did not run ({out.stderr.strip()[:300]})", file=sys.stderr)
-    sys.exit(2)
-print(verdict)
-sys.exit(0 if verdict.splitlines()[0].strip().upper() == "APPROVED" else 1)
+# The judge isn't deterministic, so two run independently and both must approve. A split verdict refuses.
+runs = [subprocess.Popen(["claude", "-p", "--model", "sonnet", prompt], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        for _ in range(JUDGES)]
+verdicts = []
+for r in runs:
+    out, err = r.communicate(timeout=600)
+    if r.returncode or not out.strip():
+        print(f"consent: the judge did not run ({err.strip()[:300]})", file=sys.stderr)
+        sys.exit(2)
+    verdicts.append(out.strip())
+approved = [v.splitlines()[0].strip().upper() == "APPROVED" for v in verdicts]
+if all(approved):
+    print(verdicts[0])
+    sys.exit(0)
+print(next(v for v, ok in zip(verdicts, approved) if not ok))
+if any(approved):
+    print("\n(The judges split on this write, so it is refused. Ask the owner with `ask.py <lead-dir> --consent <unit> \"<question>\"`.)")
+sys.exit(1)

@@ -47,7 +47,9 @@ def main():
     if (d / "state.json").exists():
         lead_lib.ensure_watcher(d)
     away = lead_lib.offline_since(d)
-    asking = lead_lib.ASKS_OWNER.search(lead_lib.last_assistant_text(payload)) if away else None
+    # A production write still needs the owner while they're away, so a reply about a recorded consent ask stands.
+    consent_asks = [x for x in lead_lib.load_asks(d) if x.get("status") == "open" and x.get("kind") == "consent"]
+    asking = lead_lib.ASKS_OWNER.search(lead_lib.last_assistant_text(payload)) if away and not consent_asks else None
     if asking:
         return print(json.dumps({"decision": "block", "reason": (
             f"{lead_lib.owner()} is offline ({away}), and your reply asks them for a decision (\"{asking.group(0)}\"). Nobody will answer until they are back, "
