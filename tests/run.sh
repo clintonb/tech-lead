@@ -566,7 +566,7 @@ cat > "$T/pd/paradev" <<SH
 #!/bin/sh
 echo "\$*" >> "$T/pd/calls"
 case "\$*" in
-  *"agents create"*) touch "$CLAUDE_CONFIG_DIR/projects/p/new-sid.jsonl"
+  *"terminals create"*) touch "$CLAUDE_CONFIG_DIR/projects/p/new-sid.jsonl"
     CLAUDE_CODE_SESSION_ID=new-sid TECH_LEAD_HOME="$TECH_LEAD_HOME" CLAUDE_CONFIG_DIR="$CLAUDE_CONFIG_DIR" "$ROOT/bin/lead-mode.sh" $HP > "$T/pd/lead-mode.out"
     echo '{"sessionId":"term-new"}' ;;
 esac
@@ -576,7 +576,7 @@ HOUT=$(TECH_LEAD_PARADEV="$T/pd/paradev" python3 "$ROOT/bin/handoff.py" "$HP" 2>
 [[ "$(cat "$HD/holder")" == new-sid ]] || echo "handoff output: $HOUT"
 expect "handoff ends with the new session holding the project" "$(cat "$HD/holder")" new-sid
 expect "handoff closes the old lead's terminal" "$(grep -c 'terminals close --local --workspace ws-1 --terminal term-old' "$T/pd/calls")" 1
-expect "the successor starts in the old lead's workspace" "$(grep -c 'agents create --local --json --workspace ws-1 --agent claude --prompt /tech-lead:lead handoff-test' "$T/pd/calls")" 1
+expect "the successor starts in the old lead's workspace and directory" "$(grep -c "terminals create --local --json --workspace ws-1 --cwd $ROOT --command claude '/tech-lead:lead handoff-test'" "$T/pd/calls")" 1
 expect "handoff.md keeps the lead's note and gains each open unit" "$(grep -c 'Worker w1 was about to push\|u1: open, PR 7, branch me/h1' "$HD/handoff.md")" 2
 expect "the successor is told to read the handoff" "$(grep -c 'Read .*handoff.md before anything else' "$T/pd/lead-mode.out")" 1
 expect "the successor's transcript feeds the tracker" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["session_id"])' "$HD/session.json")" new-sid

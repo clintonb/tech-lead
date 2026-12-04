@@ -129,8 +129,10 @@ def main():
     with open(d / "handoff.md", "a") as f:
         f.write(f"\n\n## Units at handoff ({stamp}, from session {old})\n\n" + ("\n".join(unit_lines(state, row.get("cwd") or os.getcwd())) or "(none open)") + "\n")
 
-    created = json.loads(run(PARADEV, "agents", "create", "--local", "--json", "--workspace", workspace, "--agent", "claude",
-                             "--prompt", f"/tech-lead:lead {project}"))
+    # A terminal, not `agents create`: the owner's agent preset may start Claude in plan mode, where the new lead plans
+    # and asks instead of taking over.
+    created = json.loads(run(PARADEV, "terminals", "create", "--local", "--json", "--workspace", workspace,
+                             "--cwd", row.get("cwd") or os.getcwd(), "--command", f"claude '/tech-lead:lead {project}'"))
     print(f"{stamp} started a successor for {project}: {json.dumps(created)[:300]}", flush=True)
 
     deadline = time.time() + CLAIM_TIMEOUT_S
