@@ -14,7 +14,7 @@ export LEAD_PROJECT="harness-test"; LD="$TECH_LEAD_HOME/leads/$LEAD_PROJECT"; mk
 trap 'rm -rf "$T"' EXIT
 check() {
   local out; out=$(printf '%s' "$4" | python3 "$H/$3" 2>/dev/null)
-  local got=allow; grep -q '"permissionDecision": "deny"' <<<"$out" && got=deny; grep -q '"decision": "block"' <<<"$out" && got=block
+  local got=allow; grep -q '"permissionDecision": "deny"' <<<"$out" && got=deny; grep -q '"decision": "block"' <<<"$out" && got=block; grep -q '"permissionDecision": "allow"' <<<"$out" && got=approve
   if [[ "$got" == "$2" ]]; then PASS=$((PASS+1)); echo "ok   $1"; else FAILN=$((FAILN+1)); echo "FAIL $1 (expected $2, got $got) ${out:0:200}"; fi
 }
 pre() { python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","agent_type":sys.argv[1],"tool_name":sys.argv[2],"tool_input":json.loads(sys.argv[3]),"cwd":"/tmp"}))' "$@"; }
@@ -510,6 +510,20 @@ expect "an APPROVE review and a failed check route to the lead when the owner is
 export TECH_LEAD_TEST_PRESSURE=1
 mkdir -p "$T/cube"; echo '{"scripts":{"test":"node --test test/*.test.js","unit":"jest --maxWorkers=2"}}' > "$T/cube/package.json"
 HB() { python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":sys.argv[1]},"cwd":sys.argv[2]}))' "$1" "${2:-$T}"; }
+RD="$T/rd"; git init -q "$RD"; mkdir -p "$RD/gen/sub" "$RD/src"; echo a > "$RD/gen/a.ts"; echo b > "$RD/gen/sub/b.ts"; echo c > "$RD/src/c.ts"
+git -C "$RD" add -A; git -C "$RD" -c user.email=t@t -c user.name=t -c commit.gpgsign=false commit -qm init
+WB() { python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","agent_type":"tech-lead:pr-worker","tool_name":"Bash","tool_input":{"command":sys.argv[1]},"cwd":sys.argv[2]}))' "$1" "${2:-$RD}"; }
+check "a worker deleting a committed, unchanged directory needs no approval" approve recoverable-delete.py "$(WB 'rm -rf ./gen/*')"
+check "a cd into the worktree before the delete is fine" approve recoverable-delete.py "$(WB "cd $RD && rm -rf gen" /)"
+check "a delete chained with another command still asks" allow recoverable-delete.py "$(WB 'rm -rf gen && pnpm orval')"
+check "the worktree root still asks" allow recoverable-delete.py "$(WB "rm -rf $RD")"
+check "a path outside the worktree still asks" allow recoverable-delete.py "$(WB 'rm -rf ../elsewhere')"
+check "a main session without a tech-lead role is left alone" allow recoverable-delete.py "$(HB 'rm -rf gen' "$RD")"
+echo x >> "$RD/gen/a.ts"
+check "a directory with local edits still asks" allow recoverable-delete.py "$(WB 'rm -rf gen')"
+git -C "$RD" checkout -q -- gen; echo new > "$RD/gen/new.ts"
+check "a directory with untracked files still asks" allow recoverable-delete.py "$(WB 'rm -rf gen')"
+rm "$RD/gen/new.ts"
 check "npm test whose script is an uncapped node --test is denied" deny heavy-run-gate.py "$(HB 'cd cube && npm test > /tmp/x.log 2>&1')"
 check "uncapped node --test is denied" deny heavy-run-gate.py "$(HB 'node --test test/*.test.js')"
 check "node --test capped at 2 is allowed" allow heavy-run-gate.py "$(HB 'node --test --test-concurrency=2 test/a.test.js')"
