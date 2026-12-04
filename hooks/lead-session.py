@@ -28,6 +28,8 @@ def main():
         return
     d = lead_lib.lead_dir(payload)
     event = payload.get("hook_event_name")
+    if not lead_lib.holder(d) and payload.get("session_id"):
+        (d / "holder").write_text(payload["session_id"])
     if (d / "state.json").exists():
         lead_lib.ensure_watcher(d)
     lead_lib.capture_plan_feedback(d, payload.get("transcript_path"))
@@ -39,6 +41,7 @@ def main():
         prev = json.loads(prev_path.read_text()) if prev_path.exists() else {}
         if payload.get("transcript_path") and prev.get("session_id") != payload.get("session_id"):
             prev_path.write_text(json.dumps({"transcript_path": payload["transcript_path"], "session_id": payload.get("session_id"), "compactions": 0}))
+            print(lead_lib.handoff_text(d, prev.get("session_id")))
         prompt = (payload.get("prompt") or "").strip()
         toggle = lead_lib.UNATTENDED_CMD.match(prompt)
         if toggle:
@@ -87,9 +90,9 @@ def main():
         open_units = [u for u in (state or {}).get("units", []) if u.get("status") not in (*lead_lib.HOLD, *lead_lib.DONE)]
         # A finishing project rotates for nothing: its last units are merging and the handoff would be read by nobody.
         if compactions >= ROTATE_AFTER and open_units and not lead_lib.closed(state):
-            rotate = (f"ROTATE NOW: this session has compacted {compactions} times. Before any other work, write a handoff "
-                      f"to {d}/handoff.md, tell {lead_lib.owner()} to start a fresh lead with "
-                      f"`/tech-lead:lead {d.name}` in a new session, and stop starting new work.\n\n")
+            rotate = (f"ROTATE NOW: this session has compacted {compactions} times. Before any other work, write a handoff to {d}/handoff.md "
+                      f"(what each worker was doing, open questions, what you were about to do), then run `{lead_lib.BIN / 'handoff.py'} {d.name}`. "
+                      f"It starts your successor and closes this session once the successor holds the project. Don't ask {lead_lib.owner()} to restart you.\n\n")
         entries = lead_lib.numbered_directives(d)
         gone = lead_lib.retired(entries)
         ledger = "\n\n".join(f"D{n} ({header})" + (f": retired by D{gone[n]}" if n in gone else f"\n{text}") for n, header, text in entries)

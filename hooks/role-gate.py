@@ -48,6 +48,9 @@ def main():
             f"{lead_lib.owner()}'s prompts go to {lead_lib.LEADS / project}/directives.md and the lead gates apply. Load the tech-lead skill now if you haven't.")}}))
     role = lead_lib.role(payload)
     tool = payload.get("tool_name")
+    successor = lead_lib.superseded(payload)
+    if successor:
+        return lead_lib.deny(lead_lib.superseded_reason(successor))
     if role == lead_lib.LEAD_AGENT and tool in ("Write", "Edit"):
         path = payload.get("tool_input", {}).get("file_path", "")
         if not lead_may_write(path):

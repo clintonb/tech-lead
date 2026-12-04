@@ -464,6 +464,36 @@ def tracker_json(d):
     return json.loads(out.stdout)
 
 
+def holder(d):
+    """The session that leads the project: the last one switched to it with lead-mode.sh."""
+    p = d / "holder"
+    return p.read_text().strip() if p.exists() else None
+
+
+def superseded(payload):
+    """The session that took over this lead's project, or None while this session still holds it."""
+    if role(payload) != LEAD_AGENT:
+        return None
+    sid, project = payload.get("session_id"), session_project(payload) or os.environ.get("LEAD_PROJECT")
+    current = holder(LEADS / project) if project else None
+    return current if sid and current and current != sid else None
+
+
+def superseded_reason(successor):
+    return (f"Session {successor} has taken over this project as its lead, so this session no longer acts for it. "
+            "Stop now: send no messages, spawn no workers and run nothing. Reply in one line that you handed off.")
+
+
+def handoff_text(d, previous):
+    """What a lead that just took over a project reads first, or an empty string when it started fresh."""
+    note = d / "handoff.md"
+    if not previous or not note.exists():
+        return ""
+    return (f"You took over this project from session {previous}. Read {note} before anything else: it says what each worker was "
+            "doing and what the last lead was about to do. Workers of the last lead stopped with it, so give each open unit a fresh "
+            "owner whose brief names its worktree, branch and next step.")
+
+
 def deny(reason):
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason,

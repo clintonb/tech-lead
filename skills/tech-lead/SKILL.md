@@ -159,4 +159,10 @@ Never route a text fix to a worker: it may be busy for many minutes. When a work
 
 ## Rotation
 
-After the third compaction in one session while units are still open, or at a milestone boundary, write a handoff into the lead directory. Then tell the owner to start a fresh lead with `/tech-lead:lead <project>` in a new session. The fresh lead inherits the directives and state from files. A project whose last units are merging doesn't rotate.
+After the third compaction in one session while units are still open, or at a milestone boundary, hand off to a fresh session yourself. Never ask the owner to restart you.
+
+1. Write `handoff.md` in the lead directory: what each worker was doing and its next step, open questions, and what you were about to do.
+2. Run `handoff.py <project>`. It appends each open unit's worktree state to `handoff.md`, starts a fresh lead in this Paradev workspace, and closes this session once that lead holds the project. End your turn right after.
+3. If it prints `RESTART`, the session can't be replaced automatically (not a Paradev session on this machine). Tell the owner in one line.
+
+A lead that takes over reads `handoff.md` first and gives every open unit a fresh owner, because the old lead's workers stopped with it. Once a newer session holds the project, the hooks refuse every action from the old one. A project whose last units are merging doesn't rotate.
