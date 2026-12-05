@@ -470,7 +470,7 @@ def proof_problem(d, unit, sha):
             "until it passes. Then push.")
 
 
-STALL_HOURS = float(os.environ.get("TECH_LEAD_STALL_HOURS", "2"))
+STALL_HOURS = float(os.environ.get("TECH_LEAD_STALL_HOURS", "1"))
 REPLAN_FIELDS = ("Goal:", "Next result:", "Path:", "Cut:", "Directives:")
 
 
