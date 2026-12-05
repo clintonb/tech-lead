@@ -51,6 +51,8 @@ def check():
             session = json.loads((d / "session.json").read_text())
         except ValueError:
             continue
+        if lead_lib.closed(lead_lib.load_state(d)):
+            continue
         reset = limit_reset_at(session.get("transcript_path") or "")
         if reset is None or reset > time.time():
             continue

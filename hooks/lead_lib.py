@@ -135,8 +135,12 @@ DONE = ("merged", "dropped")
 
 
 def closed(state):
-    """A project the owner closed: no gate keeps its lead or workers going."""
-    return bool((state or {}).get("closed"))
+    """A project the owner closed, or one whose open units are all paused: no gate, watcher or resume keeps its lead or
+    workers going, so a paused project spends no tokens."""
+    if (state or {}).get("closed"):
+        return True
+    live = [u for u in (state or {}).get("units", []) if u.get("status") not in DONE]
+    return bool(live) and all(u.get("status") == "paused" for u in live)
 
 
 def memory_dir():
@@ -495,7 +499,7 @@ def stall(d):
     """When open units have a proof and none has passed, and no replan was written, for STALL_HOURS: the epoch seconds
     progress was last seen. None otherwise. The clock starts the first time it's asked about a project with proofs."""
     state = load_state(d) or {}
-    if not any(u.get("proof") and u.get("status") not in DONE for u in state.get("units", [])):
+    if closed(state) or not any(u.get("proof") and u.get("status") not in (*DONE, *HOLD) for u in state.get("units", [])):
         return None
     clock = pathlib.Path(d) / "goal-clock"
     if not clock.exists():

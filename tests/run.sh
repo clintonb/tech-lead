@@ -738,4 +738,12 @@ sme() { python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib
 expect "an edit the lead's session made just before GitHub's edit time is the session's" "$(sme o/r 2026-12-05T00:15:38Z)" True
 expect "an edit with no session command near it may be the owner's" "$(sme o/r 2026-12-05T03:00:00Z)" False
 expect "a session's edit of another repo's PR with that number doesn't count" "$(sme o/other 2026-12-05T00:15:38Z)" False
+# A project whose open units are all paused idles: no gate, watcher, stall or resume wakes its lead.
+cl() { python3 -c 'import sys, json; sys.path.insert(0, sys.argv[1]); import lead_lib; print(lead_lib.closed(json.loads(sys.argv[2])))' "$H" "$1"; }
+expect "every open unit paused idles the project" "$(cl '{"units":[{"id":"a","status":"paused"},{"id":"b","status":"merged"}]}')" True
+expect "one unit still open keeps the project running" "$(cl '{"units":[{"id":"a","status":"paused"},{"id":"b","status":"open"}]}')" False
+expect "blocked units keep the project running" "$(cl '{"units":[{"id":"a","status":"blocked","blockedOn":"#1"}]}')" False
+PZ="paused-test"; PD="$TECH_LEAD_HOME/leads/$PZ"; mkdir -p "$PD"; echo '{"units":[{"id":"lab","proof":"true","status":"paused"}]}' > "$PD/state.json"; touch -t 202601010000 "$PD/goal-clock"
+expect "a paused project never stalls" "$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; print(lead_lib.stall(sys.argv[2]))' "$H" "$PD")" None
+LEAD_PROJECT=$PZ check "a paused project's lead stops without an inbox waiter" allow lead-inbox-gate.py '{"hook_event_name":"Stop","agent_type":"tech-lead","stop_hook_active":false,"cwd":"/tmp"}'
 echo "---- $PASS passed, $FAILN failed"; exit $FAILN

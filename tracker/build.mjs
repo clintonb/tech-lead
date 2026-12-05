@@ -252,8 +252,9 @@ function watch(dir) {
       delay = quiet >= QUIET_TICKS ? SLOW_MS : FAST_MS;
       limited = 0;
       idleTicks = noWork(dir, view) ? idleTicks + 1 : 0;
-      if (view.state.closed) {
-        log('stopped: the project is closed');
+      const live = view.state.units.filter((u) => !['merged', 'dropped'].includes(u.status));
+      if (view.state.closed || (live.length && live.every((u) => u.status === 'paused'))) {
+        log('stopped: the project is closed or every open unit is paused');
         process.exit(0);
       }
       if (idleTicks >= IDLE_TICKS) {
