@@ -562,6 +562,49 @@ def pr_text(repo, number):
     return {"title": pr["title"], "body": pr["body"], "edited": max(times) if times else None}
 
 
+SESSION_EDIT_WINDOW = 300
+
+
+def session_made_edit(d, repo, number, edited):
+    """True when the lead or one of its workers ran `gh pr edit <number>` on this repo in the minutes before the PR's text
+    last changed, so the change was theirs (made before this gate recorded edits), not the owner's. Searches the lead's
+    project transcripts, which hold its earlier sessions and its workers."""
+    if not isinstance(edited, str):
+        return False
+    at = datetime.datetime.fromisoformat(edited.replace("Z", "+00:00")).timestamp()
+    try:
+        project = pathlib.Path(json.loads((pathlib.Path(d) / "session.json").read_text())["transcript_path"]).parent
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    needle = f"pr edit {number}"
+    files = [f for f in glob.glob(str(project / "**" / "*.jsonl"), recursive=True) if os.path.getmtime(f) >= at - SESSION_EDIT_WINDOW]
+    if not files:
+        return False
+    files = subprocess.run(["grep", "-lF", needle, *files], capture_output=True, text=True, timeout=60).stdout.split("\n")
+    name = repo.split("/")[-1]
+    for f in filter(None, files):
+        try:
+            lines = [l for l in open(f, errors="replace") if needle in l]
+        except OSError:
+            continue
+        for line in lines:
+            try:
+                entry = json.loads(line)
+                when = datetime.datetime.fromisoformat(entry["timestamp"].replace("Z", "+00:00")).timestamp()
+            except (ValueError, KeyError, TypeError):
+                continue
+            for c in (entry.get("message") or {}).get("content") or []:
+                cmd = ((c.get("input") or {}).get("command") or "") if isinstance(c, dict) and c.get("type") == "tool_use" else ""
+                if not re.search(rf"\bgh\s+pr\s+edit\s+{number}\b", cmd):
+                    continue
+                other_repo = re.search(r"(?:-R|--repo)[=\s]+(\S+)", cmd)
+                if other_repo and other_repo.group(1).split("/")[-1] != name:
+                    continue
+                if at - SESSION_EDIT_WINDOW <= when <= at + 60:
+                    return True
+    return False
+
+
 def owner_ordered_edit(d, number, since):
     """True when one of the owner's directives names the PR after its text last changed, so they ordered this edit."""
     edited = datetime.datetime.fromisoformat(since.replace("Z", "+00:00")) if isinstance(since, str) else None
@@ -593,7 +636,8 @@ def pr_edit_problem(d, repo, number, title, body):
     marks = pr_text_marks(d, number)
     known = set(marks.read_text().split()) if marks.exists() else set()
     now = text_hash(current["title"], current["body"])
-    if ((known and now not in known) or (not known and current["edited"])) and not owner_ordered_edit(d, number, current["edited"]):
+    if ((known and now not in known) or (not known and current["edited"])) and not owner_ordered_edit(d, number, current["edited"]) \
+            and not (not known and session_made_edit(d, repo, number, current["edited"])):
         return (f"#{number}'s title or body changed since it was opened or last set through this gate, so {owner()} may have edited it, "
                 f"and their edits are never overwritten. Send the text you want to the lead, which shows it to {owner()}. "
                 f"A message from {owner()} that names #{number} after that edit lets the change through.")

@@ -394,6 +394,12 @@ expect "a unit's branch recreated from its base still pushes to itself, not the 
 g branch -q -u origin/me/c me/c
 g checkout -q me/p; g reset -q --hard origin/me/p; g commit -q --amend -m "p2 again"
 expect "ready-push refuses rewriting a parent with a child on top" "$(rp | grep -c 'the base of me/c')" 1
+PGOOD=$(git -C "$W" rev-parse origin/me/p)
+g reset -q --hard "$PGOOD"; g push -qf origin origin/me/c:refs/heads/me/p; g fetch -q origin
+expect "ready-push lets a parent drop a child's commits pushed onto it by mistake" "$(rp | grep -c 'undoes a mistaken push')" 1
+g commit -q --allow-empty -m "real parent work"; g push -qf origin HEAD:refs/heads/me/p; g reset -q --hard "$PGOOD"; g fetch -q origin
+expect "ready-push still refuses dropping the parent's own commits" "$(rp | grep -c 'the base of me/c')" 1
+g push -qf origin "$PGOOD:refs/heads/me/p"; g fetch -q origin; g commit -q --amend -m "p2 again"
 g checkout -q master; echo other > "$W/c.txt"; g add c.txt; g commit -qm "master c"; g push -q origin master; g checkout -q me/p
 expect "ready-push allows rewriting a parent whose child conflicts with master" "$(rp | grep -c 'gates passed')" 1
 g checkout -q master; g reset -q --hard HEAD~1; g push -qf origin master; g checkout -q me/p
@@ -725,4 +731,11 @@ printf 'import { readFileSync } from "node:fs";\nimport { cleanupUnit } from "%s
 CLOUT=$(TECH_LEAD_TEST_GH_PR='{"state":"CLOSED","children":0}' node "$T/cl.mjs" "$CL/state.json" 2>&1)
 expect "cleanup does nothing to a closed PR's branch while its unit is open" "$CLOUT" nothing
 expect "a closed PR's branch stays while its unit is still open" "$(git -C "$RB2" branch --list me/live | wc -l | tr -d ' ')" 1
+# An edit the lead's own session made before the PR-text gate kept records isn't the owner's.
+SE="$T/se-lead"; SP2="$T/se-proj"; mkdir -p "$SE" "$SP2"; echo "{\"session_id\":\"s\",\"transcript_path\":\"$SP2/s.jsonl\"}" > "$SE/session.json"
+python3 -c 'import json; print(json.dumps({"timestamp":"2026-12-05T00:15:36Z","type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"gh pr edit 183 -R o/r --body-file b.md"}}]}}))' > "$SP2/s.jsonl"
+sme() { python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; print(lead_lib.session_made_edit(sys.argv[2], sys.argv[3], 183, sys.argv[4]))' "$H" "$SE" "$@"; }
+expect "an edit the lead's session made just before GitHub's edit time is the session's" "$(sme o/r 2026-12-05T00:15:38Z)" True
+expect "an edit with no session command near it may be the owner's" "$(sme o/r 2026-12-05T03:00:00Z)" False
+expect "a session's edit of another repo's PR with that number doesn't count" "$(sme o/other 2026-12-05T00:15:38Z)" False
 echo "---- $PASS passed, $FAILN failed"; exit $FAILN
