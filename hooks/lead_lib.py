@@ -7,6 +7,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -833,6 +834,19 @@ def ensure_watcher(d):
         return False
     log = open(f"{d}/watcher.log", "a")
     subprocess.Popen([node(), str(TRACKER / "build.mjs"), d, "--watch", "--publish"], stdout=log, stderr=log,
+                     stdin=subprocess.DEVNULL, start_new_session=True)
+    return True
+
+
+def ensure_resumer():
+    """Starts the machine's one resume-leads.py watcher unless it's running. It wakes leads that stopped on the usage limit."""
+    if os.environ.get("TECH_LEAD_NO_WATCHER"):
+        return False
+    if subprocess.run(["pgrep", "-f", "resume-leads.py --watch"], capture_output=True, text=True).stdout.strip():
+        return False
+    STATE.mkdir(parents=True, exist_ok=True)
+    log = open(STATE / "resume-leads.log", "a")
+    subprocess.Popen([sys.executable, str(BIN / "resume-leads.py"), "--watch"], stdout=log, stderr=log,
                      stdin=subprocess.DEVNULL, start_new_session=True)
     return True
 

@@ -669,4 +669,20 @@ printf 'Goal: x\nNext result: y\nPath: z\nCut: w\nDirectives: v\n' > "$SD/replan
 sspawn "a complete replan clears the stall" allow
 touch -t 202601010000 "$SD/replan.md"; mkdir -p "$SD/proofs"; touch "$SD/proofs/abc123"
 sspawn "a passing proof clears the stall" allow
+# A lead whose last turn ended on the usage limit gets a resume prompt in its terminal once the limit resets, and only once.
+RP="resume-test"; RD="$TECH_LEAD_HOME/leads/$RP"; mkdir -p "$RD" "$T/rpd" "$CLAUDE_CONFIG_DIR/sessions"
+printf '#!/bin/sh\necho "$@" >> "%s/rpd/calls"\n' "$T" > "$T/rpd/paradev"; chmod +x "$T/rpd/paradev"
+limit() { python3 -c 'import json,sys; print(json.dumps({"type":"assistant","isSidechain":False,"apiError":"usage_limit_reached","apiErrorParams":{"rate_limit_info":{"resetsAt":int(sys.argv[1])}},"message":{"content":[{"type":"text","text":"limit"}]}}))' "$1"; }
+env PARADEV_WORKSPACE_ID=ws-r PARADEV_TERMINAL_ID=term-r python3 -c "import time; time.sleep(300)" & RPID=$!; sleep 0.5
+echo "{\"pid\":$RPID,\"sessionId\":\"r-sid\",\"cwd\":\"/tmp\"}" > "$CLAUDE_CONFIG_DIR/sessions/$RPID.json"
+echo "{\"session_id\":\"r-sid\",\"transcript_path\":\"$T/r.jsonl\"}" > "$RD/session.json"
+limit $(( $(date +%s) + 3600 )) > "$T/r.jsonl"
+resume() { TECH_LEAD_PARADEV="$T/rpd/paradev" python3 "$ROOT/bin/resume-leads.py" >/dev/null 2>&1; grep -c 'terminals send --local --workspace ws-r --terminal term-r' "$T/rpd/calls" 2>/dev/null || echo 0; }
+expect "a lead is left alone until its limit resets" "$(resume)" 0
+limit $(( $(date +%s) - 60 )) > "$T/r.jsonl"
+expect "a lead stopped on a limit that has reset is resumed" "$(resume)" 1
+expect "it's resumed once per limit" "$(resume)" 1
+echo '{"type":"user","isSidechain":false,"message":{"content":"next"}}' >> "$T/r.jsonl"; rm -f "$T/rpd/calls" "$RD/resumed-after-limit"
+expect "a lead that carried on past the limit is left alone" "$(resume)" 0
+kill $RPID 2>/dev/null
 echo "---- $PASS passed, $FAILN failed"; exit $FAILN

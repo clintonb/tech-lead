@@ -32,6 +32,7 @@ def main():
         (d / "holder").write_text(payload["session_id"])
     if (d / "state.json").exists():
         lead_lib.ensure_watcher(d)
+    lead_lib.ensure_resumer()
     lead_lib.capture_plan_feedback(d, payload.get("transcript_path"))
 
     if event == "UserPromptSubmit":
