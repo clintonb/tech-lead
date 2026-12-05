@@ -470,6 +470,52 @@ def proof_problem(d, unit, sha):
             "until it passes. Then push.")
 
 
+STALL_HOURS = float(os.environ.get("TECH_LEAD_STALL_HOURS", "2"))
+REPLAN_FIELDS = ("Goal:", "Next result:", "Path:", "Cut:", "Directives:")
+
+
+def replan_ok(d):
+    p = pathlib.Path(d) / "replan.md"
+    return p.exists() and all(f in p.read_text() for f in REPLAN_FIELDS)
+
+
+def stall(d):
+    """When open units have a proof and none has passed, and no replan was written, for STALL_HOURS: the epoch seconds
+    progress was last seen. None otherwise. The clock starts the first time it's asked about a project with proofs."""
+    state = load_state(d) or {}
+    if not any(u.get("proof") and u.get("status") not in DONE for u in state.get("units", [])):
+        return None
+    clock = pathlib.Path(d) / "goal-clock"
+    if not clock.exists():
+        clock.write_text(now_local() + "\n")
+        return None
+    marks = [clock, *proof_dir(d).glob("*")] + ([pathlib.Path(d) / "replan.md"] if replan_ok(d) else [])
+    last = max(p.stat().st_mtime for p in marks)
+    return last if time.time() - last >= STALL_HOURS * 3600 else None
+
+
+def stall_text(d, last):
+    since = datetime.datetime.fromtimestamp(last)
+    recent = []
+    for heading, text in directive_entries(d):
+        m = re.match(r"### (\d{4}-\d\d-\d\d \d\d:\d\d)", heading)
+        if m and datetime.datetime.strptime(m.group(1), "%Y-%m-%d %H:%M") >= since:
+            recent.append(f"{heading}\n{text}")
+    hours = (time.time() - last) / 3600
+    return (
+        f"STALLED: {hours:.1f} hours without a passing proof. Nothing pushed, reviewed or fixed in that time has moved the goal. "
+        f"Stop starting work. Write {d}/replan.md with these lines, then carry it out:\n"
+        "- Goal: the owner's goal in their words.\n"
+        "- Next result: the first proof that can pass, and the fewest steps to it. Anything a run does before the behavior "
+        "it scores (setup, imports, restarts, UI) is the first suspect.\n"
+        "- Path: each step, its owner, and how long it takes.\n"
+        "- Cut: every unit, PR, review round and side fix not on that path, dropped or paused.\n"
+        "- Directives: each owner directive below, and the step that follows it. A directive the runs don't follow yet is the bug.\n"
+        "New workers are refused until replan.md has all five. Tell the owner the plan in five lines and keep going.\n\n"
+        + ("Directives since progress was last seen:\n" + "\n\n".join(recent) if recent else "No directives since progress was last seen.")
+    )
+
+
 def find_unit(state, unit_id):
     return next((u for u in (state or {}).get("units", []) if u.get("id") == unit_id), None)
 

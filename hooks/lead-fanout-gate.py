@@ -29,6 +29,9 @@ def main():
     kind = lead_lib.bare(args.get("subagent_type") or "general-purpose")
     if kind in READ_ONLY_AGENTS:
         return
+    stalled = lead_lib.stall(lead_lib.lead_dir(payload))
+    if stalled:
+        return lead_lib.deny(lead_lib.stall_text(lead_lib.lead_dir(payload), stalled))
     if kind != lead_lib.WORKER_AGENT:
         return lead_lib.deny(f"A lead hands work only to `{lead_lib.PLUGIN}:{lead_lib.WORKER_AGENT}` agents, which carry the stop gate. Use subagent_type `{lead_lib.PLUGIN}:{lead_lib.WORKER_AGENT}` (or Explore, which has no write tools, for a read-only question or review).")
 

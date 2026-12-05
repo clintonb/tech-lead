@@ -43,6 +43,11 @@ def main():
             prev_path.write_text(json.dumps({"transcript_path": payload["transcript_path"], "session_id": payload.get("session_id"), "compactions": 0}))
             print(lead_lib.handoff_text(d, prev.get("session_id")))
         prompt = (payload.get("prompt") or "").strip()
+        if prompt and not prompt.startswith(NOT_HUMAN) and not lead_lib.UNATTENDED_CMD.match(prompt):
+            lead_lib.append_directive(d, prompt)
+        stalled = lead_lib.stall(d)
+        if stalled:
+            print(lead_lib.stall_text(d, stalled))
         toggle = lead_lib.UNATTENDED_CMD.match(prompt)
         if toggle:
             on = toggle.group(1).lower() == "on"
@@ -62,7 +67,6 @@ def main():
             print(f"Unattended mode is still on: {lead_lib.owner()} wrote this, but keep deciding open questions with decide.py and don't ask them. "
                   "They switch it off with `unattended off`.")
         if prompt and not prompt.startswith(NOT_HUMAN):
-            lead_lib.append_directive(d, prompt)
             if lead_lib.RETIRE.search(prompt):
                 print("The owner retired directives. The next session-start injection shows them as retired. Stop acting on them now.")
             waiting = [a for a in lead_lib.load_asks(d) if a["status"] == "open"]

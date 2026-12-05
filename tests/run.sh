@@ -622,4 +622,21 @@ expect "the successor is told to read the handoff" "$(grep -c 'Read .*handoff.md
 expect "the successor's transcript feeds the tracker" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["session_id"])' "$HD/session.json")" new-sid
 kill $OLDPID $OLDERPID 2>/dev/null
 expect "a lead that isn't running has nothing to replace" "$(TECH_LEAD_PARADEV="$T/pd/paradev" python3 "$ROOT/bin/handoff.py" "$HP" >/dev/null 2>&1; echo $?)" 3
+# A lead whose real-environment proofs go STALL_HOURS without a pass must replan before it starts more work.
+SP=stall-test; SD="$TECH_LEAD_HOME/leads/$SP"; mkdir -p "$SD"
+echo '{"title":"s","repo":"o/r","units":[{"id":"lab","branch":"me/lab","proof":"true","status":"open"},{"id":"next","branch":"me/next"}]}' > "$SD/state.json"
+sspawn() { LEAD_PROJECT=$SP check "$1" "$2" lead-fanout-gate.py "$(pre tech-lead Agent "$(spawn tech-lead:pr-worker "UNIT: next
+LEAD_DIR: $SD
+Build it.")")"; }
+sspawn "the stall clock starts on first look, so a spawn goes through" allow
+touch -t 202601010000 "$SD/goal-clock"
+printf '\n### 2026-12-04 15:43 PST\nEach test can make its own data.\n' > "$SD/directives.md"
+sspawn "a spawn is refused once proofs have gone hours without a pass" deny
+expect "the stall notice quotes the owner's directives since progress" "$(printf '%s' "$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"UserPromptSubmit","agent_type":"tech-lead","prompt":"<teammate-message>x</teammate-message>","session_id":"s1","cwd":"/tmp"}))')" | LEAD_PROJECT=$SP python3 "$H/lead-session.py" 2>/dev/null | grep -c 'STALLED\|Each test can make its own data')" 2
+printf 'Goal: x\nNext result: y\nPath: z\n' > "$SD/replan.md"
+sspawn "a replan missing its Cut and Directives lines doesn't clear the stall" deny
+printf 'Goal: x\nNext result: y\nPath: z\nCut: w\nDirectives: v\n' > "$SD/replan.md"
+sspawn "a complete replan clears the stall" allow
+touch -t 202601010000 "$SD/replan.md"; mkdir -p "$SD/proofs"; touch "$SD/proofs/abc123"
+sspawn "a passing proof clears the stall" allow
 echo "---- $PASS passed, $FAILN failed"; exit $FAILN
