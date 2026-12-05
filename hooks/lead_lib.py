@@ -186,7 +186,18 @@ def spawned_type(payload):
         meta = json.loads((pathlib.Path(main).with_suffix("") / "subagents" / f"agent-{aid}.meta.json").read_text())
     except (OSError, ValueError):
         return None
-    return bare(meta.get("customAgentType") or meta.get("spawnedAgentType"))
+    return bare(meta.get("customAgentType") or meta.get("spawnedAgentType") or meta.get("agentType"))
+
+
+def stopping_agent_type(payload):
+    """The type the stopping subagent was spawned as, from the meta file beside its own transcript. A subagent a teammate
+    spawns can stop with the teammate's identity in agent_type, so only this tells a worker's reviewer from the worker."""
+    path = (payload or {}).get("agent_transcript_path") or ""
+    try:
+        meta = json.loads(pathlib.Path(path).with_suffix(".meta.json").read_text())
+    except (OSError, ValueError):
+        return None
+    return bare(meta.get("customAgentType") or meta.get("spawnedAgentType") or meta.get("agentType"))
 
 
 def role(payload):

@@ -389,6 +389,9 @@ expect "ready-push passes a new commit on a stacked child" "$(rp | grep -c 'gate
 g checkout -q -b c-rebase --track origin/me/c
 expect "a renamed local branch that tracks a unit's branch is pushed as that unit" "$(rp | grep -c 'dry run of me/c onto me/p, gates passed')" 1
 g checkout -q me/c; g branch -q -D c-rebase
+g branch -q -u origin/me/p me/c
+expect "a unit's branch recreated from its base still pushes to itself, not the base it tracks" "$(rp | grep -c 'dry run of me/c onto me/p')" 1
+g branch -q -u origin/me/c me/c
 g checkout -q me/p; g reset -q --hard origin/me/p; g commit -q --amend -m "p2 again"
 expect "ready-push refuses rewriting a parent with a child on top" "$(rp | grep -c 'the base of me/c')" 1
 g checkout -q master; echo other > "$W/c.txt"; g add c.txt; g commit -qm "master c"; g push -q origin master; g checkout -q me/p
@@ -702,4 +705,11 @@ check "a decision about something else goes through" allow role-gate.py "$(pre t
 # A worker's subagent writes its report to a file, since its handback can go to the lead.
 HBOUT=$(printf '%s' "$(pre tech-lead:pr-worker Agent '{"description":"Thermo review","subagent_type":"pstack:thermos","prompt":"Review."}')" | python3 "$H/lead-fanout-gate.py" 2>/dev/null)
 expect "a worker's subagent is told to write its report to a file the worker waits on" "$(grep -c 'handbacks/.*thermo-review.md with the Write tool' <<<"$HBOUT")" 1
+# A reviewer a worker spawns stops freely, even when its stop event carries the worker's identity.
+RV="$T/rv/main/subagents"; mkdir -p "$RV"
+printf '%s\n' "$(python3 -c 'import json,sys; print(json.dumps({"type":"user","message":{"role":"user","content":"UNIT: red\nLEAD_DIR: "+sys.argv[1]+"\nReview."}}))' "$T/unit-repo")" > "$RV/agent-rv.jsonl"
+echo '{"agentType":"pstack:thermo-nuclear-review-subagent","parentAgentId":"anrs-w"}' > "$RV/agent-rv.meta.json"
+check "a worker's thermos reviewer can hand back" allow worker-stop-gate.py "$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"SubagentStop","agent_type":"tech-lead:pr-worker","agent_transcript_path":sys.argv[1],"stop_hook_active":False}))' "$RV/agent-rv.jsonl")"
+echo '{"agentType":"tech-lead:pr-worker"}' > "$RV/agent-rv.meta.json"
+check "the worker itself is still held while its PR is red" block worker-stop-gate.py "$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"SubagentStop","agent_type":"tech-lead:pr-worker","agent_transcript_path":sys.argv[1],"stop_hook_active":False}))' "$RV/agent-rv.jsonl")"
 echo "---- $PASS passed, $FAILN failed"; exit $FAILN

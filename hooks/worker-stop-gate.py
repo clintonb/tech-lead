@@ -43,6 +43,9 @@ def main():
     if payload.get("hook_event_name") == "TeammateIdle":
         path = teammate_transcript(payload)
     elif lead_lib.role(payload) == lead_lib.WORKER_AGENT:
+        kind = lead_lib.stopping_agent_type(payload)
+        if kind and kind != lead_lib.WORKER_AGENT:
+            return
         path = payload.get("agent_transcript_path", "")
     else:
         return

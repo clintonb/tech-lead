@@ -19,10 +19,11 @@ DEFAULT=$("$HERE/default-branch.sh" "$REPO")
 GH_REPO="${READY_PUSH_GH_REPO:-$(run "git remote get-url origin" | sed -E 's#^(https://github.com/|git@github.com:)##; s#\.git$##')}"
 LIB() { python3 -c "import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; $1" "$HERE/../hooks" "${@:2}"; }
 BRANCH=$(run "git rev-parse --abbrev-ref HEAD")
-# A local branch under another name (say a rebase copy) that tracks a unit's branch pushes to that unit's branch.
+# A local branch under a name no unit has (say a rebase copy) that tracks a unit's branch pushes to that unit's branch.
+# A unit's own branch always pushes to itself, whatever it tracks: one recreated from its base tracks the base.
+IS_UNIT() { LIB 'sys.exit(0 if any(u.get("branch") == sys.argv[3] for u in (lead_lib.load_state(sys.argv[2]) or {}).get("units", [])) else 1)' "$LEAD_DIR" "$1"; }
 UPSTREAM=$(run "git rev-parse --abbrev-ref --symbolic-full-name @{u} 2>/dev/null" || true)
-if [[ "$UPSTREAM" == origin/* && "${UPSTREAM#origin/}" != "$BRANCH" ]] \
-  && LIB 'sys.exit(0 if any(u.get("branch") == sys.argv[3] for u in (lead_lib.load_state(sys.argv[2]) or {}).get("units", [])) else 1)' "$LEAD_DIR" "${UPSTREAM#origin/}"; then
+if [[ "$UPSTREAM" == origin/* && "${UPSTREAM#origin/}" != "$BRANCH" ]] && ! IS_UNIT "$BRANCH" && IS_UNIT "${UPSTREAM#origin/}"; then
   BRANCH=${UPSTREAM#origin/}
 fi
 [[ "$BRANCH" != "$DEFAULT" && "$BRANCH" != "HEAD" ]] || fail "refusing to push from $BRANCH"
