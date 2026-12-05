@@ -246,7 +246,8 @@ expect "another repo's PR for the ticket doesn't count" "$(dup "{\"repo\":\"o/r\
 
 # Workers run only the specs their change affects, named one by one.
 R="$T/specs"; git init -q -b master "$R"; rg() { git -C "$R" -c user.email=t@example.com -c user.name=t -c commit.gpgsign=false "$@"; }
-mkdir -p "$R/lib"; for f in a.ts a.spec.ts a.extra.spec.ts b.ts b.spec.ts; do echo x > "$R/lib/$f"; done
+mkdir -p "$R/lib"; for f in a.ts a.spec.ts a.extra.spec.ts b.ts b.spec.ts sub.spec.ts alias.spec.ts c.spec.ts; do echo x > "$R/lib/$f"; done
+echo "import { A } from './a';" > "$R/lib/sub.ts"; echo "import { A } from '@vori/lib/a';" > "$R/lib/alias.ts"; echo "import { B } from './b';" > "$R/lib/c.ts"
 rg add -A; rg commit -qm base; rg update-ref refs/remotes/origin/master HEAD; rg symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/master
 rg checkout -qb me/a; echo y >> "$R/lib/a.ts"; rg commit -qam a
 jt() { check "$1" "$2" role-gate.py "$(pre pr-worker Bash "{\"command\":\"cd $R && pnpm jest --forceExit $3 2>&1 | tail\"}")"; }
@@ -257,6 +258,9 @@ jt "jest on a spec named after a changed file" allow "lib/a.spec.ts -t 'loads'"
 jt "jest on two affected specs without a worker cap" deny "lib/a.spec.ts lib/a.extra.spec.ts"
 jt "jest on two affected specs with a worker cap" allow "--maxWorkers=2 lib/a.spec.ts lib/a.extra.spec.ts"
 jt "jest on a spec the branch doesn't touch" deny "lib/b.spec.ts"
+jt "jest on a subclass's spec whose source imports a changed file" allow "lib/sub.spec.ts"
+jt "jest on a spec whose source imports a changed file by alias" allow "lib/alias.spec.ts"
+jt "jest on a spec whose source imports only unchanged files" deny "lib/c.spec.ts"
 check "grep that mentions jest" allow role-gate.py "$(pre pr-worker Bash "{\"command\":\"ls node_modules/.bin | grep -E '^(tsx|jest)$'\"}")"
 
 # check-head runs a repo's checks.json `check` command, and passes a repo with no checks so CI runs them.

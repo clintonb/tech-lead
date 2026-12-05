@@ -760,9 +760,35 @@ def changed_files(repo):
     return {f for f in files if f}
 
 
+IMPORT_SPEC = re.compile(r"""(?:\bfrom\s+|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"]([^'"]+)['"]""")
+SOURCE_EXT = re.compile(r"\.[cm]?[jt]sx?$")
+
+
+def imports_changed(root, spec, stems):
+    """True when the spec, or the source file it's named after, imports one of the changed modules (stems: paths without
+    extension, relative to root). One hop only: a subclass's spec covers its changed base class."""
+    subject = re.sub(r"\.(spec|test)(?=\.[cm]?[jt]sx?$)", "", spec)
+    for f in {spec, subject}:
+        try:
+            text = (pathlib.Path(root) / f).read_text(errors="replace")
+        except OSError:
+            continue
+        for target in IMPORT_SPEC.findall(text):
+            target = SOURCE_EXT.sub("", target)
+            if target.startswith("."):
+                resolved = os.path.normpath(os.path.join(os.path.dirname(f), target))
+                if resolved in stems or f"{resolved}/index" in stems:
+                    return True
+            else:
+                tail = target.split("/", 1)[1] if target.startswith(("@", "~")) and "/" in target else target
+                if any(st == tail or st.endswith("/" + tail) for st in stems):
+                    return True
+    return False
+
+
 def test_run_problem(cmd, cwd):
     """Why a worker's jest or vitest run is refused, or None. A worker runs only the spec files its change affects, named
-    one by one: a spec it changed, or one named after a source file it changed. A directory, a name prefix or a bare
+    one by one: a spec it changed, or one named after a source file it changed, or one whose subject imports a changed file. A directory, a name prefix or a bare
     `-t` filter runs whole suites, and several workers doing that at once take every core on the machine."""
     m = TEST_RUNNER.search(cmd)
     if not m:
@@ -794,10 +820,10 @@ def test_run_problem(cmd, cwd):
     changed = changed_files(root)
     stems = {re.sub(r"\.[cm]?[jt]sx?$", "", f) for f in changed}
     needed = lambda f: f in changed or ".lab." in f or any(f.startswith(s + ".") for s in stems)
-    unneeded = [p for p in paths if not needed(rel(p))]
+    unneeded = [p for p in paths if not needed(rel(p)) and not imports_changed(root, rel(p), stems)]
     if unneeded:
-        return (f"These specs test nothing your branch changed: {', '.join(unneeded)}. Run the specs you changed and the ones "
-                "named after the source files you changed. CI runs the rest.")
+        return (f"These specs test nothing your branch changed: {', '.join(unneeded)}. Run the specs you changed, the ones "
+                "named after the source files you changed, and the ones whose source file imports a file you changed. CI runs the rest.")
     if len(paths) > MAX_SPECS:
         return f"That's {len(paths)} spec files in one run. Run at most {MAX_SPECS}: the ones that cover what you just changed."
     if len(paths) > 1 and not PARALLEL_FLAGS.search(m.group(2)):
