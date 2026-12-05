@@ -50,6 +50,10 @@ def main():
             f"{lead_lib.owner()}'s prompts go to {lead_lib.LEADS / project}/directives.md and the lead gates apply. Load the tech-lead skill now if you haven't.")}}))
     role = lead_lib.role(payload)
     tool = payload.get("tool_name")
+    if role == lead_lib.WORKER_AGENT:
+        why = context_gate(payload, tool)
+        if why:
+            return lead_lib.deny(why)
     successor = lead_lib.superseded(payload)
     if successor:
         return lead_lib.deny(lead_lib.superseded_reason(successor))
@@ -210,6 +214,26 @@ def skill_gate(d, number, transcript, rounds):
     q.mkdir(parents=True, exist_ok=True)
     mark.write_text(f"{transcript}:{runs}")
     return None
+
+
+def context_gate(payload, tool):
+    """Past CONTEXT_LIMIT, a worker only writes its handoff note and tells the lead. Every call re-reads the whole
+    context, so a long-lived worker costs several times what a fresh one with a short note does."""
+    transcript = lead_lib.own_transcript(payload)
+    size = lead_lib.context_tokens(transcript)
+    if size <= lead_lib.CONTEXT_LIMIT:
+        return None
+    unit_id, d = lead_lib.brief_unit(lead_lib.first_user_text(transcript))
+    if not unit_id or not d:
+        return None
+    note = lead_lib.worker_handoff_note(d, unit_id)
+    target = (payload.get("tool_input") or {}).get("file_path") or ""
+    if tool == "SendMessage" or (tool in ("Write", "Edit") and target and pathlib.Path(target).resolve() == note.resolve()):
+        return None
+    return (f"Your context is {size // 1000}k tokens, past the {lead_lib.CONTEXT_LIMIT // 1000}k limit, and every call re-reads all of it. "
+            f"Hand off now. Commit any finished work. Write {note} with your worktree, branch, PR, what's done, the exact next step, "
+            f"uncommitted changes and every open review thread by ID. Then SendMessage the lead `HANDOFF {unit_id}: {note}` and stop. "
+            "A fresh worker continues from the note.")
 
 
 def pr_edit_gate(payload, cmd, brief=None):

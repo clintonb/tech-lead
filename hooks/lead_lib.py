@@ -969,6 +969,36 @@ def skills_run(transcript_path, skill):
     return n
 
 
+CONTEXT_LIMIT = int(os.environ.get("TECH_LEAD_CONTEXT_LIMIT", "150000"))
+CONTEXT_TAIL_BYTES = 400_000
+
+
+def context_tokens(transcript):
+    """Tokens of context the session's last API call carried, which every later call re-reads. 0 when unknown."""
+    try:
+        with open(transcript, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - CONTEXT_TAIL_BYTES))
+            lines = f.read().decode("utf8", "replace").splitlines()
+    except (OSError, TypeError):
+        return 0
+    for line in reversed(lines):
+        if '"usage"' not in line:
+            continue
+        try:
+            usage = (json.loads(line).get("message") or {}).get("usage") or {}
+        except ValueError:
+            continue
+        total = usage.get("input_tokens", 0) + usage.get("cache_read_input_tokens", 0) + usage.get("cache_creation_input_tokens", 0)
+        if total:
+            return total
+    return 0
+
+
+def worker_handoff_note(d, unit_id):
+    return pathlib.Path(d) / "handoffs" / f"{unit_id}.md"
+
+
 def own_transcript(payload):
     """The calling subagent's transcript, which starts with its brief. Empty for a main session."""
     if payload.get("agent_transcript_path"):
@@ -1136,7 +1166,11 @@ def register_lead(payload):
         m = STATE_REDIRECT.search(cmd) or (LEAD_STATE_PATH.search(cmd) if STATE_SCRIPT_WRITE.search(cmd) else None)
     else:
         m = None
-    if not m or m.group(1).startswith("."):
+    if not m or m.group(1).startswith(".") or not re.fullmatch(r"[\w.-]+", m.group(1)):
+        return None
+    # A command can name a lead path it never writes (a test fixture, a temp TECH_LEAD_HOME), so Bash registers only a
+    # project that already exists here.
+    if tool == "Bash" and not (LEADS / m.group(1)).is_dir():
         return None
     SESSIONS.mkdir(parents=True, exist_ok=True)
     (SESSIONS / sid).write_text(m.group(1))

@@ -51,7 +51,15 @@ It writes every line to `<lead-dir>/inbox/lead.log`, the only inbox anyone watch
 - `PUBLISH`: the tracker page failed to publish, so the owner's page is stale. Publish the file it names with the superset MCP `pages_publish` tool in that turn.
 - `STALE`, `ROUNDS`, `OVERLOADED`, `STUCK`, `CLOSED` and `SHUTDOWN`, covered below.
 
-Watch the inbox with `inbox-wait.sh <lead-dir>`, run with Bash `run_in_background`. It exits on the next line, and the completion wakes you. Act on the lines, then start it again. It is the only waiter: workers have none, because your forwarded messages wake them. A Monitor expires after 30 minutes, so never use one. A Stop hook won't let you go idle without the waiter running, unless the project is closed.
+Watch the inbox with `inbox-wait.sh <lead-dir>`, run with Bash `run_in_background`. It exits a minute after the next line arrives, with every line from that burst, and the completion wakes you. Act on the lines, then start it again. It is the only waiter: workers have none, because your forwarded messages wake them. A Monitor expires after 30 minutes, so never use one. A Stop hook won't let you go idle without the waiter running, unless the project is closed.
+
+## Spend tokens only on work
+
+Every turn re-reads your whole context, so a turn that changes nothing still costs a full read.
+- When a line, an idle notification or a message needs no action, end the turn with no text. Don't write "nothing needs you" or "noted".
+- Message a worker only when the message changes what it does. Never send it an acknowledgement or a status update.
+- Workers run on Sonnet. Spawn one with `model: "opus"` when the unit is design work (a new module's shape, a writer's contract) or a fix a Sonnet worker failed at twice.
+- A worker past 150k tokens of context hands off: it writes `handoffs/<unit>.md` in your lead dir and sends you `HANDOFF <unit>: <path>`. Spawn a fresh worker for the unit with "Read <path> first" in its brief, set it as the unit's owner, and stop the old one with TaskStop.
 
 ## Organize the work
 
@@ -164,7 +172,7 @@ Never route a text fix to a worker: it may be busy for many minutes. When a work
 
 ## Rotation
 
-After the third compaction in one session while units are still open, or at a milestone boundary, hand off to a fresh session yourself. Never ask the owner to restart you.
+When your context passes 150k tokens (every prompt then shows ROTATE NOW), after the third compaction in one session while units are still open, or at a milestone boundary, hand off to a fresh session yourself. Never ask the owner to restart you.
 
 1. Write `handoff.md` in the lead directory: what each worker was doing and its next step, open questions, and what you were about to do.
 2. Run `handoff.py <project>`. It appends each open unit's worktree state to `handoff.md`, starts a fresh lead in this Paradev workspace, and closes this session once that lead holds the project. End your turn right after.

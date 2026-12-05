@@ -20,6 +20,9 @@ while true; do
   size=$(wc -c < "$log" | tr -d ' '); seen=$(cat "$off")
   [ "$size" -lt "$seen" ] && seen=0
   if [ "$size" -gt "$seen" ]; then
+    # Lines come in bursts. Waking the lead once per burst instead of once per line saves a full context read each.
+    sleep "${INBOX_BATCH_SECONDS:-60}"
+    size=$(wc -c < "$log" | tr -d ' ')
     tail -c +"$((seen + 1))" "$log"; echo "$size" > "$off"; exit 0
   fi
   sleep 5

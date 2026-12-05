@@ -49,6 +49,13 @@ def main():
         stalled = lead_lib.stall(d)
         if stalled:
             print(lead_lib.stall_text(d, stalled))
+        size = lead_lib.context_tokens(payload.get("transcript_path"))
+        state = lead_lib.load_state(d)
+        if size > lead_lib.CONTEXT_LIMIT and not lead_lib.closed(state) and (state or {}).get("units"):
+            print(f"ROTATE NOW: your context is {size // 1000}k tokens, past the {lead_lib.CONTEXT_LIMIT // 1000}k limit, and every turn re-reads all of it. "
+                  f"Before any other work, write a handoff to {d}/handoff.md (what each worker is doing, open questions, what you were about to do), "
+                  f"then run `{lead_lib.BIN / 'handoff.py'} {d.name}`. It starts your successor and closes this session once the successor holds "
+                  f"the project. Don't ask {lead_lib.owner()} to restart you.")
         toggle = lead_lib.UNATTENDED_CMD.match(prompt)
         if toggle:
             on = toggle.group(1).lower() == "on"

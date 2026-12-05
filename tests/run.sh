@@ -746,4 +746,25 @@ expect "blocked units keep the project running" "$(cl '{"units":[{"id":"a","stat
 PZ="paused-test"; PD="$TECH_LEAD_HOME/leads/$PZ"; mkdir -p "$PD"; echo '{"units":[{"id":"lab","proof":"true","status":"paused"}]}' > "$PD/state.json"; touch -t 202601010000 "$PD/goal-clock"
 expect "a paused project never stalls" "$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; print(lead_lib.stall(sys.argv[2]))' "$H" "$PD")" None
 LEAD_PROJECT=$PZ check "a paused project's lead stops without an inbox waiter" allow lead-inbox-gate.py '{"hook_event_name":"Stop","agent_type":"tech-lead","stop_hook_active":false,"cwd":"/tmp"}'
+# Past the context limit, a worker only writes its handoff note and tells the lead, then may stop; a lead is told to rotate.
+CXL="$T/cx-lead"; mkdir -p "$CXL"; printf '{"repo":"%s","units":[{"id":"cx","pr":%s,"owner":"w"}]}' "$REPO" "$RED_PR" > "$CXL/state.json"
+CXT="$T/cx/main/subagents"; mkdir -p "$CXT"
+big() { python3 -c 'import json,sys; print(json.dumps({"type":"user","message":{"role":"user","content":"UNIT: cx\nLEAD_DIR: "+sys.argv[1]+"\nBuild it."}})); print(json.dumps({"type":"assistant","message":{"id":"m1","content":[],"usage":{"input_tokens":10,"cache_read_input_tokens":int(sys.argv[2]),"cache_creation_input_tokens":0,"output_tokens":5}}}))' "$CXL" "$1" > "$CXT/agent-cx.jsonl"; }
+cxw() { python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","agent_type":"tech-lead:pr-worker","agent_id":"cx","transcript_path":sys.argv[1],"tool_name":sys.argv[2],"tool_input":json.loads(sys.argv[3]),"cwd":"/tmp"}))' "$T/cx/main.jsonl" "$1" "$2"; }
+big 90000
+check "a worker under the context limit works normally" allow role-gate.py "$(cxw Bash '{"command":"git status"}')"
+big 200000
+check "a worker past the context limit is told to hand off" deny role-gate.py "$(cxw Bash '{"command":"git status"}')"
+check "it may write its handoff note" allow role-gate.py "$(cxw Write "{\"file_path\":\"$CXL/handoffs/cx.md\",\"content\":\"x\"}")"
+check "it may tell the lead" allow role-gate.py "$(cxw SendMessage '{"to":"lead","message":"HANDOFF cx"}')"
+check "it may not write anything else" deny role-gate.py "$(cxw Write '{"file_path":"/tmp/x.ts","content":"x"}')"
+cxs() { python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"SubagentStop","agent_type":"tech-lead:pr-worker","agent_transcript_path":sys.argv[1],"stop_hook_active":False}))' "$CXT/agent-cx.jsonl"; }
+check "it can't stop on a red PR before writing the note" block worker-stop-gate.py "$(cxs)"
+mkdir -p "$CXL/handoffs"; echo note > "$CXL/handoffs/cx.md"
+check "it stops once the note is written" allow worker-stop-gate.py "$(cxs)"
+LRT="$T/lead-big.jsonl"; python3 -c 'import json; print(json.dumps({"type":"assistant","message":{"id":"l1","content":[],"usage":{"input_tokens":1,"cache_read_input_tokens":300000,"cache_creation_input_tokens":0,"output_tokens":1}}}))' > "$LRT"
+CXP="cx-project"; mkdir -p "$TECH_LEAD_HOME/leads/$CXP"; echo '{"units":[{"id":"a","status":"open","owner":"w"}]}' > "$TECH_LEAD_HOME/leads/$CXP/state.json"
+expect "a lead past the context limit is told to rotate" "$(printf '%s' "$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"UserPromptSubmit","agent_type":"tech-lead","prompt":"<teammate-message>x</teammate-message>","session_id":"cxs","transcript_path":sys.argv[1],"cwd":"/tmp"}))' "$LRT")" | LEAD_PROJECT=$CXP python3 "$H/lead-session.py" 2>/dev/null | grep -c 'ROTATE NOW: your context is 300k')" 1
+printf '%s' "$(pres "fixture-sid" "" Bash '{"command":"echo x > $TECH_LEAD_HOME/leads/$CXP/state.json; echo y > /tmp/h/leads/nolead/state.json"}')" | python3 "$H/role-gate.py" >/dev/null 2>&1
+expect "a command naming lead paths that aren't real projects registers nothing" "$([[ -f $TECH_LEAD_HOME/leads/.sessions/fixture-sid ]] && echo yes || echo no)" no
 echo "---- $PASS passed, $FAILN failed"; exit $FAILN
