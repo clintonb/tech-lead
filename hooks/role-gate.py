@@ -103,7 +103,8 @@ def main():
     if rounds_gate(payload, cmd):
         return
     if PR_RETITLE.search(cmd):
-        why = pr_edit_gate(payload, cmd, lead_lib.brief_unit(lead_lib.first_user_text(lead_lib.own_transcript(payload))))
+        brief = lead_lib.brief_unit(lead_lib.first_user_text(lead_lib.own_transcript(payload)))
+        why = pr_edit_gate(payload, cmd, brief) if brief[0] else "A worker edits only its own unit's PR, and this worker's brief names no unit. Send the text to the lead."
         if why:
             return lead_lib.deny(why)
     if PR_CREATE.search(cmd):

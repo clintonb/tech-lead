@@ -533,11 +533,11 @@ def pr_state(repo, ref):
 
 
 PR_TEXT_QUERY = ("query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){title body lastEditedAt "
-                 "timelineItems(itemTypes:[RENAMED_TITLE_EVENT],first:1){totalCount}}}}")
+                 "timelineItems(itemTypes:[RENAMED_TITLE_EVENT],last:1){nodes{... on RenamedTitleEvent{createdAt}}}}}}")
 
 
 def pr_text(repo, number):
-    """The PR's title and body, and whether either has changed since it was opened."""
+    """The PR's title and body, and when either last changed after it was opened (None if never)."""
     if os.environ.get("TECH_LEAD_TEST_PR_TEXT"):
         return json.loads(os.environ["TECH_LEAD_TEST_PR_TEXT"])
     owner_, name = repo.split("/", 1)
@@ -546,7 +546,22 @@ def pr_text(repo, number):
     if out.returncode != 0:
         raise RuntimeError(out.stderr.strip() or "gh api graphql failed")
     pr = json.loads(out.stdout)["data"]["repository"]["pullRequest"]
-    return {"title": pr["title"], "body": pr["body"], "edited": bool(pr["lastEditedAt"]) or pr["timelineItems"]["totalCount"] > 0}
+    times = [t for t in [pr["lastEditedAt"], *(n.get("createdAt") for n in pr["timelineItems"]["nodes"])] if t]
+    return {"title": pr["title"], "body": pr["body"], "edited": max(times) if times else None}
+
+
+def owner_ordered_edit(d, number, since):
+    """True when one of the owner's directives names the PR after its text last changed, so they ordered this edit."""
+    edited = datetime.datetime.fromisoformat(since.replace("Z", "+00:00")) if isinstance(since, str) else None
+    named = re.compile(rf"(?:pull/|#){number}(?!\d)")
+    for heading, text in directive_entries(d):
+        m = re.match(r"### (\d{4}-\d\d-\d\d \d\d:\d\d)", heading)
+        if not m or TRAINER_TEXT.search(text) or not named.search(text):
+            continue
+        when = datetime.datetime.strptime(m.group(1), "%Y-%m-%d %H:%M").astimezone()
+        if edited is None or when >= edited:
+            return True
+    return False
 
 
 def text_hash(title, body):
@@ -566,9 +581,10 @@ def pr_edit_problem(d, repo, number, title, body):
     marks = pr_text_marks(d, number)
     known = set(marks.read_text().split()) if marks.exists() else set()
     now = text_hash(current["title"], current["body"])
-    if (known and now not in known) or (not known and current["edited"]):
+    if ((known and now not in known) or (not known and current["edited"])) and not owner_ordered_edit(d, number, current["edited"]):
         return (f"#{number}'s title or body changed since it was opened or last set through this gate, so {owner()} may have edited it, "
-                f"and their edits are never overwritten. Send the text you want to the lead, which shows it to {owner()}.")
+                f"and their edits are never overwritten. Send the text you want to the lead, which shows it to {owner()}. "
+                f"A message from {owner()} that names #{number} after that edit lets the change through.")
     marks.parent.mkdir(parents=True, exist_ok=True)
     new = text_hash(current["title"] if title is None else title, current["body"] if body is None else body)
     marks.write_text("\n".join(sorted(known | {now, new})) + "\n")

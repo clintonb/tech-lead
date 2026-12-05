@@ -63,7 +63,7 @@ check "lead top-level PR comment" deny role-gate.py "$(pre tech-lead Bash '{"com
 check "worker reads reviews" allow role-gate.py "$(pre pr-worker Bash '{"command":"gh api repos/o/r/pulls/1234/reviews/99/comments"}')"
 check "worker thread reply" allow role-gate.py "$(pre pr-worker Bash '{"command":"gh api repos/o/r/pulls/1234/comments/55/replies -f body=Fixed"}')"
 check "draft PR on the default branch" allow role-gate.py "$(pre pr-worker Bash "{\"command\":\"$PRC --draft --body-file b.md --title x\"}")"
-check "worker retitles PR" deny role-gate.py "$(pre pr-worker Bash '{"command":"gh pr edit 1234 --title y"}')"
+check "a worker with no unit brief can't edit a PR" deny role-gate.py "$(pre pr-worker Bash '{"command":"gh pr edit 1234 --title y"}')"
 check "lead git push" deny role-gate.py "$(pre tech-lead Bash '{"command":"git push"}')"
 check "lead edits repo code" deny role-gate.py "$(pre tech-lead Edit "$CODE")"
 check "lead writes its state" allow role-gate.py "$(pre tech-lead Write "{\"file_path\":\"$LD/state.json\"}")"
@@ -310,12 +310,16 @@ EL="$TECH_LEAD_HOME/leads/edit-test"; mkdir -p "$EL"; echo '{"repo":"o/r","units
 echo "New body." > "$T/body.md"
 EWT="$T/ew"; mkdir -p "$EWT/main/subagents"; python3 -c 'import json,sys; print(json.dumps({"type":"user","message":{"role":"user","content":"UNIT: e\nLEAD_DIR: "+sys.argv[1]+"\n"}}))' "$EL" > "$EWT/main/subagents/agent-ew.jsonl"
 pedit() { python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","agent_type":"tech-lead:pr-worker","agent_id":"ew","transcript_path":sys.argv[2]+"/main.jsonl","tool_name":"Bash","tool_input":{"command":sys.argv[1]},"cwd":"/tmp"}))' "$1" "$EWT"; }
-TECH_LEAD_TEST_PR_TEXT='{"title":"T","body":"Old.","edited":false}' check "a worker edits its own unedited PR's body" allow role-gate.py "$(pedit "gh pr edit 42 --repo o/r --body-file $T/body.md")"
-TECH_LEAD_TEST_PR_TEXT='{"title":"T","body":"New body.","edited":true}' check "it edits again over its own last edit" allow role-gate.py "$(pedit "gh pr edit 42 --repo o/r --title Better")"
-TECH_LEAD_TEST_PR_TEXT='{"title":"Owner title","body":"New body.","edited":true}' check "it never overwrites someone else's edit" deny role-gate.py "$(pedit "gh pr edit 42 --repo o/r --body-file $T/body.md")"
-TECH_LEAD_TEST_PR_TEXT='{"title":"T","body":"x","edited":false}' check "a worker doesn't edit another unit's PR" deny role-gate.py "$(pedit "gh pr edit 43 --repo o/r --title X")"
+TECH_LEAD_TEST_PR_TEXT='{"title":"T","body":"Old.","edited":null}' check "a worker edits its own unedited PR's body" allow role-gate.py "$(pedit "gh pr edit 42 --repo o/r --body-file $T/body.md")"
+TECH_LEAD_TEST_PR_TEXT='{"title":"T","body":"New body.","edited":"2026-12-04T09:00:00Z"}' check "it edits again over its own last edit" allow role-gate.py "$(pedit "gh pr edit 42 --repo o/r --title Better")"
+TECH_LEAD_TEST_PR_TEXT='{"title":"Owner title","body":"New body.","edited":"2026-12-04T09:30:00Z"}' check "it never overwrites someone else's edit" deny role-gate.py "$(pedit "gh pr edit 42 --repo o/r --body-file $T/body.md")"
+TECH_LEAD_TEST_PR_TEXT='{"title":"T","body":"x","edited":null}' check "a worker doesn't edit another unit's PR" deny role-gate.py "$(pedit "gh pr edit 43 --repo o/r --title X")"
 rm -rf "$EL/pr-text"
-TECH_LEAD_TEST_PR_TEXT='{"title":"T","body":"x","edited":true}' check "an edited PR with no record of the harness setting it is refused" deny role-gate.py "$(pedit "gh pr edit 42 --repo o/r --title X")"
+TECH_LEAD_TEST_PR_TEXT='{"title":"T","body":"x","edited":"2026-12-04T10:00:00Z"}' check "an edited PR with no record of the harness setting it is refused" deny role-gate.py "$(pedit "gh pr edit 42 --repo o/r --title X")"
+printf '\n### 2026-12-04 01:00 PST\nFix https://github.com/o/r/pull/42 when you can.\n' >> "$EL/directives.md"
+TECH_LEAD_TEST_PR_TEXT='{"title":"T","body":"x","edited":"2026-12-04T10:00:00Z"}' check "an owner's message about the PR from before the edit doesn't allow overwriting it" deny role-gate.py "$(pedit "gh pr edit 42 --repo o/r --title X")"
+printf '\n### 2026-12-04 22:40 PST\nI never touched the body of https://github.com/o/r/pull/42. Fix it!\n' >> "$EL/directives.md"
+TECH_LEAD_TEST_PR_TEXT='{"title":"T","body":"x","edited":"2026-12-04T10:00:00Z"}' check "an owner's message naming the PR after the edit allows the overwrite" allow role-gate.py "$(pedit "gh pr edit 42 --repo o/r --title X")"
 
 # PR size: refused at create and ready, never at push, and only the lead's recorded sizeReason lets one through.
 sz() { python3 -c 'import sys, json; sys.path.insert(0, sys.argv[1]); import lead_lib; print(lead_lib.size_problem(sys.argv[2], "o/r", sys.argv[3], json.loads(sys.argv[4])) is not None)' "$H" "$LD" "$@"; }
