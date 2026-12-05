@@ -82,6 +82,10 @@ $SCHEMA"
 $STRAYS"
 
 
+PROOF=$(LIB 'print(lead_lib.proof_problem(sys.argv[2], lead_lib.unit_for_branch(sys.argv[2], sys.argv[3]), sys.argv[4]) or "")' "$LEAD_DIR" "$BRANCH" "$(run 'git rev-parse HEAD')")
+# A restack changes no code of its own, so the proof of the commit it rebases still holds.
+[[ -z "$PROOF" || -n "$REWRITE" ]] || fail "$PROOF"
+
 # A small change on top of what's already pushed (a label, a heading, a one-line fix) goes up at once.
 SMALL=""
 if [[ -z "$REWRITE" ]] && run "git rev-parse -q --verify origin/$(printf %q "$BRANCH")" >/dev/null 2>&1; then

@@ -328,6 +328,24 @@ g commit -q --amend -m "c amended"
 expect "ready-push refuses rewriting a stacked child" "$(rp | grep -c 'without moving it onto')" 1
 expect "ready-push allows rewriting a child whose compile breaks on its parent" "$(READY_PUSH_COMPILE_FAILED=1 rp | grep -c 'gates passed')" 1
 expect "ready-push allows rewriting a conflicting stacked child" "$(READY_PUSH_MERGEABLE=CONFLICTING rp | grep -c 'gates passed')" 1
+# A unit with a proof command pushes only commits that passed it, so unproven code costs no CI run or review round.
+g reset -q --hard origin/me/c; commit c2.txt c2
+setproof() { python3 -c 'import json,sys; p=sys.argv[1]; s=json.load(open(p)); [u.update(proof=sys.argv[2]) for u in s["units"] if u["id"]=="c"]; json.dump(s,open(p,"w"))' "$GL/state.json" "$1"; }
+setproof "test -f c2.txt && exit 1"
+expect "ready-push refuses an unproven commit of a unit with a proof" "$(rp | grep -c "hasn't been shown")" 1
+expect "a failing proof records nothing" "$(python3 "$ROOT/bin/prove.py" "$W" "$GL" >/dev/null 2>&1; echo $?; ls "$GL/proofs" 2>/dev/null | wc -l | tr -d ' ')" "1
+0"
+setproof "test -f c2.txt"
+python3 "$ROOT/bin/prove.py" "$W" "$GL" >/dev/null 2>&1
+expect "ready-push passes a commit that passed its proof" "$(rp | grep -c 'gates passed')" 1
+CLAUDE_PLUGIN_OPTION_REVIEW_REQUEST="@vori-swift review" TECH_LEAD_TEST_PR_STATE='{"reviewRounds":0,"additions":10,"head":"deadbeef00"}' check "a review request for an unproven head is refused" deny role-gate.py "$(python3 - "$GL" <<'PY'
+import json,sys,pathlib,tempfile
+t=pathlib.Path(tempfile.mkdtemp()); main=t/"main.jsonl"; (t/"main"/"subagents").mkdir(parents=True)
+(t/"main"/"subagents"/"agent-w.jsonl").write_text(json.dumps({"type":"user","message":{"role":"user","content":f"UNIT: c\nLEAD_DIR: {sys.argv[1]}\n"}})+"\n")
+print(json.dumps({"hook_event_name":"PreToolUse","agent_type":"tech-lead:pr-worker","agent_id":"w","transcript_path":str(main),"tool_name":"Bash","tool_input":{"command":"gh pr comment 2 --repo o/r --body '@vori-swift review'"},"cwd":"/tmp"}))
+PY
+)"
+setproof ""
 printf '\n### 2026-12-01 23:00 PST\nRebase me/c onto the new parent.\n' >> "$GL/directives.md"
 expect "ready-push allows a rebase the owner ordered by branch" "$(rp | grep -c 'gates passed')" 1
 rm "$GL/directives.md"

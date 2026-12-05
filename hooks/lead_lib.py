@@ -453,6 +453,23 @@ def brief_unit(text):
     return (u.group(1) if u else None, d.group(1) if d else None)
 
 
+def unit_for_branch(d, branch):
+    return next((u for u in (load_state(d) or {}).get("units", []) if u.get("branch") == branch and u.get("status") not in DONE), None)
+
+
+def proof_dir(d):
+    return pathlib.Path(d) / "proofs"
+
+
+def proof_problem(d, unit, sha):
+    """Why `sha` can't be pushed or reviewed yet: its unit has a proof command and the commit hasn't passed it. None when fine."""
+    if not unit or not unit.get("proof") or not sha or (proof_dir(d) / sha).exists():
+        return None
+    return (f"{unit['id']} has to work in its real environment before it costs a CI run or a review round, and {sha[:10]} hasn't "
+            f"been shown to. Run `{BIN / 'prove.py'} <worktree> {d}`, which runs `{unit['proof']}` on this commit, and fix the code "
+            "until it passes. Then push.")
+
+
 def find_unit(state, unit_id):
     return next((u for u in (state or {}).get("units", []) if u.get("id") == unit_id), None)
 

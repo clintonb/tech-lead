@@ -223,6 +223,10 @@ def rounds_gate(payload, cmd):
                       "(`gh api rate_limit --jq .resources.graphql.reset`), then request the review again.")
         return True
     rounds = pr.get("reviewRounds", 0)
+    why = lead_lib.proof_problem(d, unit, pr.get("headRefOid") or pr.get("head"))
+    if why:
+        lead_lib.deny(why)
+        return True
     why = skill_gate(d, number, transcript, rounds)
     if why:
         lead_lib.deny(why)
