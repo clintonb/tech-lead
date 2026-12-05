@@ -19,17 +19,27 @@ import lead_lib  # noqa: E402
 
 PUSH_FLAGS = {"--force-with-lease", "--dry-run"}
 FILTERS = {"tail", "head", "grep"}
+NVM = re.compile(r"^\s*(?:(?:\.|source)\s+~/\.nvm/nvm\.sh|nvm\s+use)\s*$")
+# Output may go to the null device, a temp dir or a lead dir. Anywhere else, a redirect could overwrite a real file.
+REDIRECT = re.compile(r"\s\d?>>?\s*(?!\S*\.\.)(/dev/null|/tmp/\S+|/private/tmp/\S+|\S*/\.claude/leads/\S+)(?=\s|$)")
+
+
+def strip_safe(cmd):
+    """The command without its output redirects to safe places and its nvm setup steps. A redirect elsewhere stays, and the caller refuses it."""
+    cmd = REDIRECT.sub(" ", cmd.replace("2>&1", " "))
+    return "&&".join(seg for seg in cmd.split("&&") if not NVM.match(seg))
 
 
 def invocation(cmd, cwd):
     """(worktree, lead dir) of the one ready-push.sh call in `cmd`, or None when the call does anything else."""
-    if re.search(r"[;`<>]|\$\(|(?<![&|])&(?![&>])|\|\|", re.sub(r"2>&1", "", cmd)):
+    cmd = strip_safe(cmd)
+    if re.search(r"[;`<>]|\$\(|(?<![&|])&(?![&>])|\|\|", cmd):
         return None
     found = None
     for seg in re.split(r"&&", cmd):
         stages = seg.split("|")
         try:
-            words = shlex.split(stages[0].replace("2>&1", ""))
+            words = shlex.split(stages[0])
         except ValueError:
             return None
         for stage in stages[1:]:

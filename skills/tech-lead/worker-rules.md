@@ -56,3 +56,5 @@ If `~/.claude/tech-lead/worker-rules.md` exists, read it too. Its rules add to t
 - **After each push:** head SHA, added lines, review and CI state.
 - **At yellow:** "ready for review", with the PR link.
 - **Lab:** run one only when your brief names it. It never holds a push or the PR's path to review unless the brief says so. Report the result in one line for the lead to record in state.json.
+- A subagent you start (a thermos reviewer, say) also writes its final report to a file a hook names when you spawn it. Its handback can go to the lead instead of you, so wait for that file with Monitor and read it. Never sit waiting on a handback.
+- ready-push pushes to the unit's branch even from a local branch under another name, as long as that branch tracks the unit's branch. Set the upstream (`git branch -u origin/<unit branch>`) first.

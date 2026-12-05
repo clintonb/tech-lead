@@ -937,14 +937,24 @@ def unstarted_problems(d):
             out.append(f"- {u.get('id')}: {u.get('status')} without blockedOn")
             continue
         m = re.fullmatch(r"#?(\d+)", on)
+        held_unit = next((x for x in units if x.get("id") == on), None)
         if m:
             try:
-                if pr_state(u.get("repo") or state.get("repo"), m.group(1)).get("state") == "merged":
-                    out.append(f"- {u.get('id')}: held on #{m.group(1)}, which has merged")
+                pr = pr_state(u.get("repo") or state.get("repo"), m.group(1))
             except Exception:
-                pass
-        elif any(x.get("id") == on and x.get("status") == "merged" for x in units):
-            out.append(f"- {u.get('id')}: held on unit {on}, which has merged")
+                continue
+            if pr.get("state") == "merged":
+                out.append(f"- {u.get('id')}: held on #{m.group(1)}, which has merged")
+            elif pr.get("state") in ("red", "yellow", "green", "open"):
+                out.append(f"- {u.get('id')}: held on #{m.group(1)}, which is open and pushed. Record its branch as `stackOn` (with `stackReason`) and start the unit on it now. It restacks as #{m.group(1)} moves")
+        elif held_unit:
+            if held_unit.get("status") == "merged":
+                out.append(f"- {u.get('id')}: held on unit {on}, which has merged")
+            elif held_unit.get("pr"):
+                out.append(f"- {u.get('id')}: held on unit {on}, whose PR #{held_unit['pr']} is open. Stack on its branch and start the unit now")
+        else:
+            out.append(f"- {u.get('id')}: held on `{on}`, which is neither a PR nor a unit. A unit waits only for code that doesn't exist yet. "
+                       f"It never waits on {owner()} or on a permission: a rebase or force push of a branch you wrote needs nobody's approval")
     return out
 
 

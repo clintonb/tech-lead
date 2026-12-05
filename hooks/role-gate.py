@@ -27,6 +27,8 @@ PARK = re.compile(rf"\b(you can stop|stop until|stop for now|hold (off|the push)
 THREAD_REPLY = re.compile(r"(say\.sh|/replies\b|resolveReviewThread)")
 TOP_LEVEL_COMMENT = re.compile(r"\bgh\s+pr\s+(comment|review)\b|\bgh\s+api\b.*\b(issues/\d+/comments|pulls/\d+/reviews)\b(?!\S*/).*\s(-f|-F|--field|--raw-field|--input)\s")
 PR_READY = re.compile(r"(?:^|[;&|(`]|\n|\$\()\s*gh\s+pr\s+ready\b")
+REWRITE_WORDS = re.compile(r"\b(rebas|restack|force[- ]?push|force-with-lease|history rewrite|rewrit)", re.I)
+PERMISSION_WORDS = re.compile(r"\b(permission|approv|allow|consent|OK\b|sign[- ]off|classifier)", re.I)
 PR_RETITLE = re.compile(r"\bgh\s+pr\s+edit\b.*\s--(title|body|body-file)\b")
 
 
@@ -77,6 +79,12 @@ def main():
     if role == lead_lib.LEAD_AGENT:
         if GIT_PUSH.search(cmd) or PR_CREATE.search(cmd) or "ready-push.sh" in cmd:
             return lead_lib.deny("The lead does not push or open PRs. Send the work to the unit's pr-worker.")
+        if re.search(r"\b(decide|ask)\.py\b", cmd) and REWRITE_WORDS.search(cmd) and PERMISSION_WORDS.search(cmd):
+            return lead_lib.deny(
+                f"Rebasing, restacking or force pushing a branch your units wrote never needs {lead_lib.owner()} or a decision. Have the owning "
+                "worker run `cd <worktree> && ready-push.sh <worktree> <lead-dir> --force-with-lease` alone in its call, which needs no approval. "
+                "If the permission check still refuses that, it's a harness bug: report it to the harness maintainer (a `tech-lead-trainer` "
+                "session in ListAgents, if one runs), and keep every unit building meanwhile.")
         if PR_RETITLE.search(cmd):
             why = pr_edit_gate(payload, cmd)
             if why:

@@ -17,11 +17,16 @@ HERE=$(dirname "$(realpath "$0")")
 
 DEFAULT=$("$HERE/default-branch.sh" "$REPO")
 GH_REPO="${READY_PUSH_GH_REPO:-$(run "git remote get-url origin" | sed -E 's#^(https://github.com/|git@github.com:)##; s#\.git$##')}"
+LIB() { python3 -c "import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; $1" "$HERE/../hooks" "${@:2}"; }
 BRANCH=$(run "git rev-parse --abbrev-ref HEAD")
+# A local branch under another name (say a rebase copy) that tracks a unit's branch pushes to that unit's branch.
+UPSTREAM=$(run "git rev-parse --abbrev-ref --symbolic-full-name @{u} 2>/dev/null" || true)
+if [[ "$UPSTREAM" == origin/* && "${UPSTREAM#origin/}" != "$BRANCH" ]] \
+  && LIB 'sys.exit(0 if any(u.get("branch") == sys.argv[3] for u in (lead_lib.load_state(sys.argv[2]) or {}).get("units", [])) else 1)' "$LEAD_DIR" "${UPSTREAM#origin/}"; then
+  BRANCH=${UPSTREAM#origin/}
+fi
 [[ "$BRANCH" != "$DEFAULT" && "$BRANCH" != "HEAD" ]] || fail "refusing to push from $BRANCH"
 run "git fetch --quiet origin $DEFAULT"
-
-LIB() { python3 -c "import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; $1" "$HERE/../hooks" "${@:2}"; }
 PR_INFO=$(gh pr view "$BRANCH" --repo "$GH_REPO" --json baseRefName,state --jq '"\(.baseRefName) \(.state)"' 2>/dev/null || echo "$DEFAULT NONE")
 BASE=${PR_INFO% *}
 # Before the PR exists, a stacked unit's base is the parent state.json records.
@@ -92,7 +97,7 @@ if [[ -z "$REWRITE" ]] && run "git rev-parse -q --verify origin/$(printf %q "$BR
   CHANGED=$(run "git diff --numstat origin/$(printf %q "$BRANCH") HEAD" | awk '{n += $1 + $2} END {print n + 0}')
   (( CHANGED > SMALL_PUSH_LINES )) || SMALL=$CHANGED
 fi
-[[ -z "$DRY" ]] || { echo "ready-push: dry run, gates passed${SMALL:+, small change pushes without local checks}" >&2; exit 0; }
+[[ -z "$DRY" ]] || { echo "ready-push: dry run of $BRANCH onto $BASE, gates passed${SMALL:+, small change pushes without local checks}" >&2; exit 0; }
 FREE_KB=$(df -k "$REPO" | awk 'NR==2 {print $4}')
 if [[ -n "$REWRITE" ]]; then
   echo "ready-push: $BRANCH, base $BASE. A rebase changes no code of its own, so it pushes now and CI runs the checks." >&2
@@ -106,12 +111,12 @@ else
   "$HERE/check-head.sh" "$REPO" || fail "static checks failed; fix them before pushing"
 fi
 
-# Always push HEAD to the same-named branch: a branch cut from origin/<default>
+# Always push HEAD to the unit's branch by name: a branch cut from origin/<default>
 # tracks the default branch, and a bare `git push` would aim there. With no extra args,
 # `printf '%q '` alone would emit `''` and git would read it as a repository.
 EXTRA=""
 (( $# == 0 )) || EXTRA=" $(printf '%q ' "$@")"
-run "git push -u origin HEAD$EXTRA"
+run "git push -u origin HEAD:refs/heads/$(printf %q "$BRANCH")$EXTRA"
 PUSHED=$(run 'git rev-parse HEAD')
 echo "ready-push: pushed $PUSHED" >&2
 

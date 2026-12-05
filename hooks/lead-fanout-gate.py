@@ -4,9 +4,11 @@
 Code goes to pr-worker agents only, each brief names one unit in state.json, stacks only where state.json
 records stackOn and stackReason for the unit, and no new unit starts while an open red PR has no live owner.
 """
+import json
 import pathlib
 import re
 import sys
+import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import lead_lib  # noqa: E402
@@ -16,9 +18,28 @@ MAX_BRIEF_LINES = 40
 STACK_HINT = re.compile(r"(--base\s+(?!(?:master|main)\b)\S+|from\s+`?origin/(?!(?:master|main)\b)[\w./-]+)")
 
 
+def report_file(payload):
+    """Gives a worker's subagent a file for its final report. Claude Code hands a teammate's subagent reports to the
+    lead session, so the worker that spawned it would otherwise never see them."""
+    args = dict(payload.get("tool_input") or {})
+    slug = re.sub(r"[^a-z0-9]+", "-", (args.get("description") or "report").lower()).strip("-")[:40]
+    path = lead_lib.STATE / "handbacks" / f"{time.strftime('%Y%m%d-%H%M%S')}-{slug}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    args["prompt"] = (args.get("prompt") or "") + (
+        f"\n\nWhen you finish, write your complete final report to {path} with the Write tool, then end with the same report.")
+    print(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse", "permissionDecision": "allow", "updatedInput": args,
+        "additionalContext": (f"This subagent also writes its final report to {path}. Its handback may go to the lead instead of you, "
+                              f"so wait for that file with Monitor (an until-loop on `test -s {path}`) and read it rather than waiting for a handback.")}}))
+
+
 def main():
     payload = lead_lib.read_input()
-    if lead_lib.role(payload) != lead_lib.LEAD_AGENT or payload.get("tool_name") != "Agent":
+    if payload.get("tool_name") != "Agent":
+        return
+    if lead_lib.role(payload) == lead_lib.WORKER_AGENT:
+        return report_file(payload)
+    if lead_lib.role(payload) != lead_lib.LEAD_AGENT:
         return
     successor = lead_lib.superseded(payload)
     if successor:
@@ -63,13 +84,6 @@ def main():
     except Exception as e:
         print(f"lead-fanout-gate: tracker failed ({e}); allowing spawn", file=sys.stderr)
         return
-    parent = next((u for u in state.get("units", []) if unit.get("stackOn") and u.get("branch") == unit["stackOn"]), None)
-    under_review = next((p for p in view.get("inProgress", []) if parent and p.get("number") == parent.get("pr") and p.get("state") == "red"), None)
-    if not unit.get("pr") and under_review:
-        return lead_lib.deny(
-            f"Unit `{unit_id}` stacks on #{under_review['number']}, which is still in review and red. Work on top of it chases code that "
-            f"keeps changing, and the reviewer raises the same gaps on both PRs. Set `{unit_id}` to `blocked` with `blockedOn` "
-            f"#{under_review['number']} until it turns yellow, or fold the work into #{under_review['number']}'s unit.")
     # Re-owning an orphan is how orphans get cleared, so it never waits on the others.
     if unit.get("pr") and any(o.get("number") == unit["pr"] for o in view["orphans"]):
         return

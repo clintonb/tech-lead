@@ -114,7 +114,7 @@ PY
 OUT=$(pre tech-lead Agent "$(spawn tech-lead:pr-worker "UNIT: on-red
 LEAD_DIR: $LD
 Build on red")" | python3 "$H/lead-fanout-gate.py" 2>/dev/null)
-expect "new unit stacked on a PR still in review" "$(grep -c 'still in review' <<<"$OUT")" 1
+expect "a unit stacked on a PR still in review isn't held for the review" "$(grep -c 'still in review' <<<"$OUT")" 0
 cp "$T/state.bak" "$LD/state.json"
 for W in pr-worker tech-lead:pr-worker; do
   check "re-owning the orphan as $W" allow lead-fanout-gate.py "$(pre tech-lead Agent "$(spawn $W "UNIT: red
@@ -162,7 +162,8 @@ held=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib;
 expect "held on a merged PR" "$(grep -c "on-merged-pr: held on #$MERGED, which has merged" <<<"$held")" 1
 expect "held on a merged unit" "$(grep -c "on-merged-unit: held on unit base" <<<"$held")" 1
 expect "held without a reason" "$(grep -c "no-reason: paused without blockedOn" <<<"$held")" 1
-expect "held on an open PR, or owned, is fine" "$(grep -c "on-open-pr\|working" <<<"$held")" 0
+expect "a unit held on an open PR is told to stack on it and start" "$(grep -c "on-open-pr: held on #.*open and pushed" <<<"$held")" 1
+expect "an owned unit is fine" "$(grep -c "working" <<<"$held")" 0
 check "worker stop is not the lead inbox gate" allow lead-inbox-gate.py '{"hook_event_name":"Stop","agent_type":"pr-worker","stop_hook_active":false,"cwd":"/tmp"}'
 for W in pr-worker tech-lead:pr-worker; do
   check "$W stops with red PR #$RED_PR" block worker-stop-gate.py "$(stop $W "$(mk "UNIT: red
@@ -385,6 +386,9 @@ expect "ready-push allows a rebase the owner ordered by branch" "$(rp | grep -c 
 rm "$GL/directives.md"
 g reset -q --hard origin/me/c; commit c2.txt c2
 expect "ready-push passes a new commit on a stacked child" "$(rp | grep -c 'gates passed')" 1
+g checkout -q -b c-rebase --track origin/me/c
+expect "a renamed local branch that tracks a unit's branch is pushed as that unit" "$(rp | grep -c 'dry run of me/c onto me/p, gates passed')" 1
+g checkout -q me/c; g branch -q -D c-rebase
 g checkout -q me/p; g reset -q --hard origin/me/p; g commit -q --amend -m "p2 again"
 expect "ready-push refuses rewriting a parent with a child on top" "$(rp | grep -c 'the base of me/c')" 1
 g checkout -q master; echo other > "$W/c.txt"; g add c.txt; g commit -qm "master c"; g push -q origin master; g checkout -q me/p
@@ -614,6 +618,9 @@ PA="$T/pa"; git init -q "$PA"; git -C "$PA" -c user.email=t@t -c user.name=t -c 
 PL="$TECH_LEAD_HOME/leads/push-allow"; mkdir -p "$PL"; echo '{"units":[{"id":"a","branch":"me/unit-a","status":"open"}]}' > "$PL/state.json"
 check "a worker's force push through ready-push on its unit's branch needs no approval" approve push-allow.py "$(WB "cd $PA && ready-push.sh $PA $PL --force-with-lease 2>&1 | tail -5" /)"
 check "a force push with git directly still asks" allow push-allow.py "$(WB "cd $PA && git push --force-with-lease" /)"
+check "nvm setup and a log file in a temp dir don't stop the approval" approve push-allow.py "$(WB "cd $PA && . ~/.nvm/nvm.sh >/dev/null && nvm use >/dev/null && ready-push.sh $PA $PL --force-with-lease > /tmp/push.log 2>&1" /)"
+check "output written over a file outside temp and lead dirs still asks" allow push-allow.py "$(WB "cd $PA && ready-push.sh $PA $PL --force-with-lease > ~/.bashrc" /)"
+check "a temp-dir redirect that climbs out with .. still asks" allow push-allow.py "$(WB "cd $PA && ready-push.sh $PA $PL --force-with-lease > /tmp/../etc/x" /)"
 check "ready-push chained with another command still asks" allow push-allow.py "$(WB "cd $PA && ready-push.sh $PA $PL --force-with-lease && gh pr merge 1" /)"
 check "ready-push with extra git push arguments still asks" allow push-allow.py "$(WB "ready-push.sh $PA $PL --force-with-lease origin main" /)"
 git -C "$PA" checkout -q -b me/other
@@ -689,4 +696,10 @@ expect "it's resumed once per limit" "$(resume)" 1
 echo '{"type":"user","isSidechain":false,"message":{"content":"next"}}' >> "$T/r.jsonl"; rm -f "$T/rpd/calls" "$RD/resumed-after-limit"
 expect "a lead that carried on past the limit is left alone" "$(resume)" 0
 kill $RPID 2>/dev/null
+# A lead never parks a rebase of its own branches on the owner.
+check "a decision that holds a restack for the owner's permission is refused" deny role-gate.py "$(pre tech-lead Bash '{"command":"decide.py /x/lead \"How does the stack move while the permission check refuses the force push?\" \"Hold it until Pat allows the rewrite\" \"classifier\""}')"
+check "a decision about something else goes through" allow role-gate.py "$(pre tech-lead Bash '{"command":"decide.py /x/lead \"Which key format?\" \"Use the NRS id\" \"It is stable\""}')"
+# A worker's subagent writes its report to a file, since its handback can go to the lead.
+HBOUT=$(printf '%s' "$(pre tech-lead:pr-worker Agent '{"description":"Thermo review","subagent_type":"pstack:thermos","prompt":"Review."}')" | python3 "$H/lead-fanout-gate.py" 2>/dev/null)
+expect "a worker's subagent is told to write its report to a file the worker waits on" "$(grep -c 'handbacks/.*thermo-review.md with the Write tool' <<<"$HBOUT")" 1
 echo "---- $PASS passed, $FAILN failed"; exit $FAILN
