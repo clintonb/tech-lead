@@ -57,6 +57,9 @@ def main():
     if lead_lib.closed(state):
         return
     name = payload.get("teammate_name")
+    # A worker whose unit the lead put on hold idles with local commits: no push, no review request.
+    if (lead_lib.find_unit(state, unit_id) or {}).get("status") in lead_lib.HOLD:
+        return
     owned = [u for u in (state or {}).get("units", []) if u.get("id") == unit_id or (name and u.get("owner") == name)]
     blockers, no_pr = [], []
     for unit in owned:
@@ -89,7 +92,8 @@ def main():
             "You own PRs that are not ready, so you cannot stop yet. Work them in this order: push a rebase that resolves a "
             f"conflict first, then CI failures, then review threads. Push through {lead_lib.BIN}/ready-push.sh, " + request +
             "and reply to and resolve every thread by ID. If a commit won't sign, commit unsigned (`git -c commit.gpgsign=false commit`). "
-            "If something only the lead or owner can clear blocks you, tell the lead what it is.\n- " + "\n- ".join(blockers)
+            "If something only the lead or owner can clear blocks you, tell the lead what it is. If the lead told you to hold "
+            "a unit, ask it to set that unit's status to `blocked` in state.json: held units never block your stop.\n- " + "\n- ".join(blockers)
         )
 
 

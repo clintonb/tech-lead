@@ -42,7 +42,8 @@ function deleteRemoteBranch(state, unit, repo) {
   try {
     if (!git(repo, 'ls-remote', '--heads', 'origin', unit.branch)) { return null; }
     const { state: prState, children } = prFacts(unitRepo(state, unit), unit);
-    if (!['MERGED', 'CLOSED'].includes(prState)) { return null; }
+    // A PR closed while its unit is open (GitHub closes one whose head equals its base) may be reopened, so its branch stays.
+    if (prState !== 'MERGED' && !(prState === 'CLOSED' && ['dropped', 'closed'].includes(unit.status))) { return null; }
     if (children > 0) { return `CLEANUP ${unit.id}: kept origin/${unit.branch}, because ${children} open PR(s) are based on it.`; }
     git(repo, 'push', 'origin', '--delete', unit.branch);
     return `CLEANED ${unit.id}: deleted origin/${unit.branch}.`;

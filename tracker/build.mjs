@@ -452,6 +452,9 @@ export function notify(dir, view) {
     if (HOLD.includes(unit?.status)) { continue; }
     const line = `CLOSED ${labelOfKey(key)} is merged or closed. Stop all work on it, and never report it as ready.`;
     send(unit?.owner ?? 'lead', line);
+    if (unit && !['merged', 'dropped', 'closed'].includes(unit.status)) {
+      send('lead', `REOPEN ${unit.id}: ${labelOfKey(key)} merged or closed while the unit is still ${unit.status ?? 'open'}. If it merged, set the unit merged. If nobody meant to close it (GitHub closes a PR whose head equals its base), restore its branch and reopen it with gh pr reopen. Otherwise set the unit dropped.`);
+    }
     try { const cleaned = cleanupUnit(view.state, unit); if (cleaned) { send('lead', cleaned); } } catch { /* cleanup never stops the watcher */ }
     if (unit?.owner) {
       const stillOwns = view.state.units.some((u) => u.owner === unit.owner && u !== unit && !['merged', 'dropped', ...HOLD].includes(u.status));

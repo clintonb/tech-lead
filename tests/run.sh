@@ -712,4 +712,17 @@ echo '{"agentType":"pstack:thermo-nuclear-review-subagent","parentAgentId":"anrs
 check "a worker's thermos reviewer can hand back" allow worker-stop-gate.py "$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"SubagentStop","agent_type":"tech-lead:pr-worker","agent_transcript_path":sys.argv[1],"stop_hook_active":False}))' "$RV/agent-rv.jsonl")"
 echo '{"agentType":"tech-lead:pr-worker"}' > "$RV/agent-rv.meta.json"
 check "the worker itself is still held while its PR is red" block worker-stop-gate.py "$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"SubagentStop","agent_type":"tech-lead:pr-worker","agent_transcript_path":sys.argv[1],"stop_hook_active":False}))' "$RV/agent-rv.jsonl")"
+# A worker whose unit is on hold may stop with local commits, and an owner-ordered hold isn't the lead sitting on a unit.
+HL="$T/holdlead"; mkdir -p "$HL"; printf '{"repo":"%s","units":[{"id":"h","pr":%s,"status":"blocked","blockedOn":"#1"}]}' "$REPO" "$RED_PR" > "$HL/state.json"
+check "a worker whose unit is held can stop even though its PR is red" allow worker-stop-gate.py "$(stop pr-worker "$(mk "UNIT: h
+LEAD_DIR: $HL" heldw)")"
+printf '{"repo":"%s","units":[{"id":"q","status":"blocked","blockedOn":"#%s","holdReason":"finish the writer base before pushing the others"}]}' "$REPO" "$RED_PR" > "$HL/state.json"
+expect "a hold the owner ordered isn't flagged" "$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import lead_lib; print(len(lead_lib.unstarted_problems(sys.argv[2])))' "$H" "$HL")" 0
+CL="$T/cllead"; mkdir -p "$CL"; RB2="$T/rb2/o/r.git"; git init -q --bare "$RB2"; RW2="$T/rw2"; git init -q -b master "$RW2"; git -C "$RW2" remote add origin "$RB2"
+git -C "$RW2" -c user.email=t@example.com -c user.name=t -c commit.gpgsign=false commit -q --allow-empty -m x; git -C "$RW2" push -q origin master:refs/heads/me/live
+printf '{"repo":"o/r","repoDirs":{"o/r":"%s"},"units":[{"id":"live","branch":"me/live","pr":9,"status":"open"}]}' "$RW2" > "$CL/state.json"
+printf 'import { readFileSync } from "node:fs";\nimport { cleanupUnit } from "%s/tracker/cleanup.mjs";\nconst s = JSON.parse(readFileSync(process.argv[2]));\nconsole.log(cleanupUnit(s, s.units[0]) ?? "nothing");\n' "$ROOT" > "$T/cl.mjs"
+CLOUT=$(TECH_LEAD_TEST_GH_PR='{"state":"CLOSED","children":0}' node "$T/cl.mjs" "$CL/state.json" 2>&1)
+expect "cleanup does nothing to a closed PR's branch while its unit is open" "$CLOUT" nothing
+expect "a closed PR's branch stays while its unit is still open" "$(git -C "$RB2" branch --list me/live | wc -l | tr -d ' ')" 1
 echo "---- $PASS passed, $FAILN failed"; exit $FAILN

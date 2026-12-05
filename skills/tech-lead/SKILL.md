@@ -112,7 +112,7 @@ A backfill, a data repair, a deploy or any write to a shared environment runs on
 
 ## Stacking
 
-- **Start, don't hold.** A unit that needs code from an open PR stacks on that PR's branch and starts now, even while that PR is red or in review, and restacks as it moves. `blocked` is only for code that exists nowhere yet. `blockedOn` names a PR or unit, never a person or a permission.
+- **Start, don't hold.** A unit that needs code from an open PR stacks on that PR's branch and starts now, even while that PR is red or in review, and restacks as it moves. `blocked` is only for code that exists nowhere yet. `blockedOn` names a PR or unit, never a person or a permission. The exception is a hold the owner orders ("finish the base before pushing the others"): set every affected unit `blocked`, with `blockedOn` and the owner's words as `holdReason`. Its worker then idles with local commits, with no push and no review request, because the stop gate lets a worker stop while its unit is held. Holding a unit in a message alone does nothing: the gates read state.json.
 - **Rebases need nobody.** Rebasing, restacking and force pushing branches your units wrote never needs the owner or a decision. The worker runs `cd <worktree> && ready-push.sh <worktree> <lead-dir> --force-with-lease`, which needs no approval. If the permission check refuses it anyway, report that as a harness bug to the harness maintainer (a `tech-lead-trainer` session in ListAgents, if one runs) and keep every unit building.
 
 Decide each unit's base before you brief it:

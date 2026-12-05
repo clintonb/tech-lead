@@ -944,6 +944,9 @@ def unstarted_problems(d):
                 out.append(f"- {u.get('id')}: no owner, no PR and not held")
             continue
         on = str(u.get("blockedOn") or "").strip()
+        # The owner ordered this hold, quoted in holdReason, so it isn't the lead sitting on the unit.
+        if on and u.get("holdReason"):
+            continue
         if not on:
             out.append(f"- {u.get('id')}: {u.get('status')} without blockedOn")
             continue
@@ -957,7 +960,7 @@ def unstarted_problems(d):
             if pr.get("state") == "merged":
                 out.append(f"- {u.get('id')}: held on #{m.group(1)}, which has merged")
             elif pr.get("state") in ("red", "yellow", "green", "open"):
-                out.append(f"- {u.get('id')}: held on #{m.group(1)}, which is open and pushed. Record its branch as `stackOn` (with `stackReason`) and start the unit on it now. It restacks as #{m.group(1)} moves")
+                out.append(f"- {u.get('id')}: held on #{m.group(1)}, which is open and pushed. Record its branch as `stackOn` (with `stackReason`) and start the unit on it now. It restacks as #{m.group(1)} moves. If the owner ordered the hold, quote their words as the unit's `holdReason`")
         elif held_unit:
             if held_unit.get("status") == "merged":
                 out.append(f"- {u.get('id')}: held on unit {on}, which has merged")
