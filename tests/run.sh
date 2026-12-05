@@ -749,12 +749,17 @@ LEAD_PROJECT=$PZ check "a paused project's lead stops without an inbox waiter" a
 # Past the context limit, a worker only writes its handoff note and tells the lead, then may stop; a lead is told to rotate.
 CXL="$T/cx-lead"; mkdir -p "$CXL"; printf '{"repo":"%s","units":[{"id":"cx","pr":%s,"owner":"w"}]}' "$REPO" "$RED_PR" > "$CXL/state.json"
 CXT="$T/cx/main/subagents"; mkdir -p "$CXT"
-big() { python3 -c 'import json,sys; print(json.dumps({"type":"user","message":{"role":"user","content":"UNIT: cx\nLEAD_DIR: "+sys.argv[1]+"\nBuild it."}})); print(json.dumps({"type":"assistant","message":{"id":"m1","content":[],"usage":{"input_tokens":10,"cache_read_input_tokens":int(sys.argv[2]),"cache_creation_input_tokens":0,"output_tokens":5}}}))' "$CXL" "$1" > "$CXT/agent-cx.jsonl"; }
+big() { python3 -c '
+import json,sys
+print(json.dumps({"type":"user","message":{"role":"user","content":"UNIT: cx\nLEAD_DIR: "+sys.argv[1]+"\nBuild it."}}))
+for i in range(12):
+    ctx = 60000 if i < 11 else int(sys.argv[2])
+    print(json.dumps({"type":"assistant","message":{"id":"m%d" % i,"content":[],"usage":{"input_tokens":10,"cache_read_input_tokens":ctx,"cache_creation_input_tokens":0,"output_tokens":5}}}))' "$CXL" "$1" > "$CXT/agent-cx.jsonl"; }
 cxw() { python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","agent_type":"tech-lead:pr-worker","agent_id":"cx","transcript_path":sys.argv[1],"tool_name":sys.argv[2],"tool_input":json.loads(sys.argv[3]),"cwd":"/tmp"}))' "$T/cx/main.jsonl" "$1" "$2"; }
-big 90000
-check "a worker under the context limit works normally" allow role-gate.py "$(cxw Bash '{"command":"git status"}')"
-big 200000
-check "a worker past the context limit is told to hand off" deny role-gate.py "$(cxw Bash '{"command":"git status"}')"
+big 150000
+check "a worker within 100k of its starting context works normally" allow role-gate.py "$(cxw Bash '{"command":"git status"}')"
+big 170000
+check "a worker past its starting context plus 100k is told to hand off" deny role-gate.py "$(cxw Bash '{"command":"git status"}')"
 check "it may write its handoff note" allow role-gate.py "$(cxw Write "{\"file_path\":\"$CXL/handoffs/cx.md\",\"content\":\"x\"}")"
 check "it may tell the lead" allow role-gate.py "$(cxw SendMessage '{"to":"lead","message":"HANDOFF cx"}')"
 check "it may not write anything else" deny role-gate.py "$(cxw Write '{"file_path":"/tmp/x.ts","content":"x"}')"
@@ -762,9 +767,16 @@ cxs() { python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"Subage
 check "it can't stop on a red PR before writing the note" block worker-stop-gate.py "$(cxs)"
 mkdir -p "$CXL/handoffs"; echo note > "$CXL/handoffs/cx.md"
 check "it stops once the note is written" allow worker-stop-gate.py "$(cxs)"
-LRT="$T/lead-big.jsonl"; python3 -c 'import json; print(json.dumps({"type":"assistant","message":{"id":"l1","content":[],"usage":{"input_tokens":1,"cache_read_input_tokens":300000,"cache_creation_input_tokens":0,"output_tokens":1}}}))' > "$LRT"
+LRT="$T/lead-big.jsonl"; python3 -c '
+import json,sys
+for i in range(12):
+    ctx = 135000 if i < 11 else int(sys.argv[1])
+    print(json.dumps({"type":"assistant","message":{"id":"l%d" % i,"content":[],"usage":{"input_tokens":1,"cache_read_input_tokens":ctx,"cache_creation_input_tokens":0,"output_tokens":1}}}))' 300000 > "$LRT"
 CXP="cx-project"; mkdir -p "$TECH_LEAD_HOME/leads/$CXP"; echo '{"units":[{"id":"a","status":"open","owner":"w"}]}' > "$TECH_LEAD_HOME/leads/$CXP/state.json"
-expect "a lead past the context limit is told to rotate" "$(printf '%s' "$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"UserPromptSubmit","agent_type":"tech-lead","prompt":"<teammate-message>x</teammate-message>","session_id":"cxs","transcript_path":sys.argv[1],"cwd":"/tmp"}))' "$LRT")" | LEAD_PROJECT=$CXP python3 "$H/lead-session.py" 2>/dev/null | grep -c 'ROTATE NOW: your context is 300k')" 1
+expect "a lead within 200k of its starting context isn't told to rotate" "$(printf '%s' "$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"UserPromptSubmit","agent_type":"tech-lead","prompt":"<teammate-message>x</teammate-message>","session_id":"cxs","transcript_path":sys.argv[1],"cwd":"/tmp"}))' "$LRT")" | LEAD_PROJECT=$CXP python3 "$H/lead-session.py" 2>/dev/null | grep -c 'ROTATE NOW')" 0
+python3 -c 'import json; print(json.dumps({"type":"assistant","message":{"id":"l99","content":[],"usage":{"input_tokens":1,"cache_read_input_tokens":350000,"cache_creation_input_tokens":0,"output_tokens":1}}}))' >> "$LRT"
+expect "a lead past its starting context plus 200k is told to rotate" "$(printf '%s' "$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"UserPromptSubmit","agent_type":"tech-lead","prompt":"<teammate-message>x</teammate-message>","session_id":"cxs","transcript_path":sys.argv[1],"cwd":"/tmp"}))' "$LRT")" | LEAD_PROJECT=$CXP python3 "$H/lead-session.py" 2>/dev/null | grep -c 'ROTATE NOW: your context is 350k tokens, past your 335k limit')" 1
 printf '%s' "$(pres "fixture-sid" "" Bash '{"command":"echo x > $TECH_LEAD_HOME/leads/$CXP/state.json; echo y > /tmp/h/leads/nolead/state.json"}')" | python3 "$H/role-gate.py" >/dev/null 2>&1
 expect "a command naming lead paths that aren't real projects registers nothing" "$([[ -f $TECH_LEAD_HOME/leads/.sessions/fixture-sid ]] && echo yes || echo no)" no
+check "a worker spawned on Opus without a recorded reason is refused" deny lead-fanout-gate.py "$(pre tech-lead Agent "$(python3 -c 'import json,sys; print(json.dumps({"subagent_type":"tech-lead:pr-worker","model":"opus","prompt":"UNIT: next\nLEAD_DIR: "+sys.argv[1]+"\nBuild it."}))' "$SD")")"
 echo "---- $PASS passed, $FAILN failed"; exit $FAILN

@@ -969,8 +969,17 @@ def skills_run(transcript_path, skill):
     return n
 
 
-CONTEXT_LIMIT = int(os.environ.get("TECH_LEAD_CONTEXT_LIMIT", "150000"))
+# Budgets on top of what a session carries after it has read itself in (its context at its BASELINE_CALL-th call).
+# A fresh lead reads in to about 135k tokens and a fresh worker to 65k-110k, so a flat limit either fires at once or
+# never. A lead's rotation also restarts its workers, which run inside its process, so leads get the larger budget.
+LEAD_CONTEXT_BUDGET = int(os.environ.get("TECH_LEAD_LEAD_CONTEXT_BUDGET", "200000"))
+WORKER_CONTEXT_BUDGET = int(os.environ.get("TECH_LEAD_WORKER_CONTEXT_BUDGET", "100000"))
+BASELINE_CALL = 10
 CONTEXT_TAIL_BYTES = 400_000
+
+
+def _context(usage):
+    return usage.get("input_tokens", 0) + usage.get("cache_read_input_tokens", 0) + usage.get("cache_creation_input_tokens", 0)
 
 
 def context_tokens(transcript):
@@ -986,13 +995,46 @@ def context_tokens(transcript):
         if '"usage"' not in line:
             continue
         try:
-            usage = (json.loads(line).get("message") or {}).get("usage") or {}
+            total = _context((json.loads(line).get("message") or {}).get("usage") or {})
         except ValueError:
             continue
-        total = usage.get("input_tokens", 0) + usage.get("cache_read_input_tokens", 0) + usage.get("cache_creation_input_tokens", 0)
         if total:
             return total
     return 0
+
+
+def context_baseline(transcript):
+    """The session's context at its BASELINE_CALL-th API call, once it has read its brief or handoff. None before then."""
+    seen, n = set(), 0
+    try:
+        with open(transcript, errors="replace") as f:
+            for line in f:
+                if '"usage"' not in line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                msg = entry.get("message") or {}
+                key = msg.get("id") or entry.get("uuid")
+                if key in seen or not _context(msg.get("usage") or {}):
+                    continue
+                seen.add(key)
+                n += 1
+                if n == BASELINE_CALL:
+                    return _context(msg["usage"])
+    except (OSError, TypeError):
+        return None
+    return None
+
+
+def over_context(transcript, budget):
+    """(size, limit) when the session carries more than its baseline plus budget, else None."""
+    base = context_baseline(transcript)
+    if base is None:
+        return None
+    size = context_tokens(transcript)
+    return (size, base + budget) if size > base + budget else None
 
 
 def worker_handoff_note(d, unit_id):

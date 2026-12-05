@@ -65,6 +65,9 @@ def main():
     unit = lead_lib.find_unit(state, unit_id)
     if not unit:
         return lead_lib.deny(f"Unit `{unit_id}` is not in {dir_}/state.json. Add it there first.")
+    if "opus" in str(args.get("model") or "").lower() and not unit.get("opusReason"):
+        return lead_lib.deny(f"Workers run on Sonnet. Spawn `{unit_id}` without `model`, or record one sentence on why it needs Opus "
+                             "(design work, or a fix Sonnet failed twice) as the unit's `opusReason` in state.json.")
     lines = len(brief.strip().splitlines())
     if lines > MAX_BRIEF_LINES:
         return lead_lib.deny(f"The brief is {lines} lines; the limit is {MAX_BRIEF_LINES}. State the behavior in five bullets and link the shared rules file instead of inlining them.")

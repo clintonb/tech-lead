@@ -217,12 +217,13 @@ def skill_gate(d, number, transcript, rounds):
 
 
 def context_gate(payload, tool):
-    """Past CONTEXT_LIMIT, a worker only writes its handoff note and tells the lead. Every call re-reads the whole
+    """Past its baseline plus WORKER_CONTEXT_BUDGET, a worker only writes its handoff note and tells the lead. Every call re-reads the whole
     context, so a long-lived worker costs several times what a fresh one with a short note does."""
     transcript = lead_lib.own_transcript(payload)
-    size = lead_lib.context_tokens(transcript)
-    if size <= lead_lib.CONTEXT_LIMIT:
+    over = lead_lib.over_context(transcript, lead_lib.WORKER_CONTEXT_BUDGET)
+    if not over:
         return None
+    size, limit = over
     unit_id, d = lead_lib.brief_unit(lead_lib.first_user_text(transcript))
     if not unit_id or not d:
         return None
@@ -230,7 +231,7 @@ def context_gate(payload, tool):
     target = (payload.get("tool_input") or {}).get("file_path") or ""
     if tool == "SendMessage" or (tool in ("Write", "Edit") and target and pathlib.Path(target).resolve() == note.resolve()):
         return None
-    return (f"Your context is {size // 1000}k tokens, past the {lead_lib.CONTEXT_LIMIT // 1000}k limit, and every call re-reads all of it. "
+    return (f"Your context is {size // 1000}k tokens, past your {limit // 1000}k limit, and every call re-reads all of it. "
             f"Hand off now. Commit any finished work. Write {note} with your worktree, branch, PR, what's done, the exact next step, "
             f"uncommitted changes and every open review thread by ID. Then SendMessage the lead `HANDOFF {unit_id}: {note}` and stop. "
             "A fresh worker continues from the note.")

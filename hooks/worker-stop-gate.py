@@ -60,7 +60,7 @@ def main():
     name = payload.get("teammate_name")
     # A worker past the context limit stops once its handoff note is written. A fresh worker picks the unit up.
     note = lead_lib.worker_handoff_note(d, unit_id)
-    if lead_lib.context_tokens(path) > lead_lib.CONTEXT_LIMIT and note.exists() and time.time() - note.stat().st_mtime < 3600:
+    if lead_lib.over_context(path, lead_lib.WORKER_CONTEXT_BUDGET) and note.exists() and time.time() - note.stat().st_mtime < 3600:
         return
     # A worker whose unit the lead put on hold idles with local commits: no push, no review request.
     if (lead_lib.find_unit(state, unit_id) or {}).get("status") in lead_lib.HOLD:
