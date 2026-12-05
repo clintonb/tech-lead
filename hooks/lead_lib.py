@@ -532,6 +532,49 @@ def pr_state(repo, ref):
     return json.loads(out.stdout.strip().splitlines()[0])
 
 
+PR_TEXT_QUERY = ("query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){title body lastEditedAt "
+                 "timelineItems(itemTypes:[RENAMED_TITLE_EVENT],first:1){totalCount}}}}")
+
+
+def pr_text(repo, number):
+    """The PR's title and body, and whether either has changed since it was opened."""
+    if os.environ.get("TECH_LEAD_TEST_PR_TEXT"):
+        return json.loads(os.environ["TECH_LEAD_TEST_PR_TEXT"])
+    owner_, name = repo.split("/", 1)
+    out = subprocess.run(["gh", "api", "graphql", "-f", f"query={PR_TEXT_QUERY}", "-f", f"o={owner_}", "-f", f"r={name}", "-F", f"n={number}"],
+                         capture_output=True, text=True, timeout=60)
+    if out.returncode != 0:
+        raise RuntimeError(out.stderr.strip() or "gh api graphql failed")
+    pr = json.loads(out.stdout)["data"]["repository"]["pullRequest"]
+    return {"title": pr["title"], "body": pr["body"], "edited": bool(pr["lastEditedAt"]) or pr["timelineItems"]["totalCount"] > 0}
+
+
+def text_hash(title, body):
+    import hashlib
+    return hashlib.sha256(f"{title}\0{(body or '').strip()}".encode()).hexdigest()
+
+
+def pr_text_marks(d, number):
+    """Hashes of every title and body the harness let a session set on the PR, so a different one means someone else edited it."""
+    return pathlib.Path(d) / "pr-text" / str(number)
+
+
+def pr_edit_problem(d, repo, number, title, body):
+    """Why a session may not set the PR's title or body (None keeps the current one): someone else, likely the owner,
+    edited it since it was opened or last set through this gate. Records the new text when allowed."""
+    current = pr_text(repo, number)
+    marks = pr_text_marks(d, number)
+    known = set(marks.read_text().split()) if marks.exists() else set()
+    now = text_hash(current["title"], current["body"])
+    if (known and now not in known) or (not known and current["edited"]):
+        return (f"#{number}'s title or body changed since it was opened or last set through this gate, so {owner()} may have edited it, "
+                f"and their edits are never overwritten. Send the text you want to the lead, which shows it to {owner()}.")
+    marks.parent.mkdir(parents=True, exist_ok=True)
+    new = text_hash(current["title"] if title is None else title, current["body"] if body is None else body)
+    marks.write_text("\n".join(sorted(known | {now, new})) + "\n")
+    return None
+
+
 def tracker_json(d):
     out = subprocess.run(
         [node(), str(TRACKER / "build.mjs"), str(d), "--json"],

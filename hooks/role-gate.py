@@ -77,6 +77,10 @@ def main():
     if role == lead_lib.LEAD_AGENT:
         if GIT_PUSH.search(cmd) or PR_CREATE.search(cmd) or "ready-push.sh" in cmd:
             return lead_lib.deny("The lead does not push or open PRs. Send the work to the unit's pr-worker.")
+        if PR_RETITLE.search(cmd):
+            why = pr_edit_gate(payload, cmd)
+            if why:
+                return lead_lib.deny(why)
         if THREAD_REPLY.search(cmd):
             return lead_lib.deny("The PR's owner replies to and resolves its own threads. Send the finding to the owner and let it fix, reply and resolve.")
         if OUTSIDE_WORKER.search(cmd):
@@ -99,7 +103,9 @@ def main():
     if rounds_gate(payload, cmd):
         return
     if PR_RETITLE.search(cmd):
-        return lead_lib.deny("Workers do not edit a PR title or body after opening it. Send the proposed text to the lead.")
+        why = pr_edit_gate(payload, cmd, lead_lib.brief_unit(lead_lib.first_user_text(lead_lib.own_transcript(payload))))
+        if why:
+            return lead_lib.deny(why)
     if PR_CREATE.search(cmd):
         try:
             tokens = shlex.split(cmd[PR_CREATE.search(cmd).start():].split("&&")[0])
@@ -195,6 +201,40 @@ def skill_gate(d, number, transcript, rounds):
     q.mkdir(parents=True, exist_ok=True)
     mark.write_text(f"{transcript}:{runs}")
     return None
+
+
+def pr_edit_gate(payload, cmd, brief=None):
+    """Why this `gh pr edit` of a title or body is refused. A worker edits only its own unit's PR, and nobody overwrites
+    text someone else edited."""
+    unit_id, d = brief or (None, None)
+    d = d or lead_lib.lead_dir(payload)
+    state = lead_lib.load_state(d) or {}
+    try:
+        tokens = shlex.split(cmd[PR_RETITLE.search(cmd).start():].split("&&")[0].split(";")[0])
+    except ValueError:
+        return "Couldn't parse this `gh pr edit`. Run it alone, with the PR number, `--title` and `--body-file <path>`."
+    number = next((int(t) for t in tokens[3:] if t.isdigit()), None)
+    if unit_id:
+        unit = lead_lib.find_unit(state, unit_id) or {}
+        number = number or unit.get("pr")
+        if not number or number != unit.get("pr"):
+            return f"A worker edits only its own unit's PR (#{unit.get('pr') or 'none yet'}). Send other PRs' text to the lead."
+    else:
+        unit = next((u for u in state.get("units", []) if number and u.get("pr") == number), {})
+    repo = arg(tokens, "--repo") or arg(tokens, "-R") or unit.get("repo") or state.get("repo") or lead_lib.repo_slug(payload.get("cwd"))
+    if not number or not repo:
+        return "Name the PR by number (and `--repo` outside its checkout), so its current text can be checked first."
+    body = arg(tokens, "--body")
+    path = arg(tokens, "--body-file") or arg(tokens, "-F")
+    if path:
+        try:
+            body = pathlib.Path(payload.get("cwd") or ".", path).expanduser().read_text()
+        except OSError as e:
+            return f"Couldn't read the body file ({e})."
+    try:
+        return lead_lib.pr_edit_problem(d, repo, number, arg(tokens, "--title") or arg(tokens, "-t"), body)
+    except Exception as e:
+        return f"Couldn't read #{number}'s current text from GitHub ({str(e).strip()[:160]}), so an owner edit can't be ruled out. Try again shortly."
 
 
 def rounds_gate(payload, cmd):

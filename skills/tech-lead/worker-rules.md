@@ -32,7 +32,8 @@ If `~/.claude/tech-lead/worker-rules.md` exists, read it too. Its rules add to t
 - A rebase you're allowed to do goes up within minutes: resolve the conflicts, then push through ready-push with `--force-with-lease`. Run no specs or checks first. ready-push skips its checks for a rebase, and CI runs them.
 - Push as soon as it compiles. Never hold a push for a review.
 - ★ Open the PR with `gh pr create --draft` against the default branch, with `--body-file <literal absolute path>` and the title and body from your brief, after `prose-check.py --title "<title>" --body-file <file>` passes on that exact text. On REWRITE, the judge's own rewrite is already recorded as passing: use the printed `--title` and `--body-file <file>.rewrite` verbatim, or edit them and check again. Don't argue with the judge.
-- ★ Never edit the title or body after opening. When a push changes what the PR does, send the lead a new title and body that passed `prose-check.py` in the same turn, and the lead applies them.
+- ★ When a push changes what the PR does, or the lead asks for a change to its text, pass the new title and body through `prose-check.py` and apply them yourself with `gh pr edit <your PR> --title ... --body-file <path>`, in the same turn. A hook refuses the edit when someone else, usually the owner, has edited the text since you last set it. Then send the text to the lead instead. Never work around that refusal.
+- Don't delete remote branches. The watcher deletes a merged or closed PR's branch once no open PR is based on it.
 
 ## Review loop
 

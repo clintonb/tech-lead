@@ -291,6 +291,32 @@ CLEAN=$(node "$ROOT/tracker/cleanup.mjs" "$T/cwlead")
 expect "a merged unit's worktree is removed" "$(grep -c 'CLEANED done' <<<"$CLEAN") $([[ -d "$T/cw-done" ]] && echo kept || echo gone) $(git -C "$CW" branch --list me/done | wc -l | tr -d ' ')" "1 gone 0"
 expect "a worktree with uncommitted changes stays" "$(grep -c 'CLEANUP dirty: .* has uncommitted changes' <<<"$CLEAN") $([[ -d "$T/cw-dirty" ]] && echo kept || echo gone)" "1 kept"
 
+# A merged or closed PR's remote branch is deleted, unless an open PR is based on it.
+RB="$T/rb/o/r.git"; git init -q --bare "$RB"; RW="$T/rw"; git init -q -b master "$RW"; git -C "$RW" remote add origin "$RB"
+git -C "$RW" -c user.email=t@example.com -c user.name=t -c commit.gpgsign=false commit -q --allow-empty -m x
+for b in me/gone me/base me/open; do git -C "$RW" push -q origin "master:refs/heads/$b"; done
+mkdir -p "$T/rblead"; printf '{"repo":"o/r","repoDirs":{"o/r":"%s"},"units":[{"id":"gone","branch":"me/gone","pr":1,"status":"merged"}]}' "$RW" > "$T/rblead/state.json"
+RBOUT=$(TECH_LEAD_TEST_GH_PR='{"state":"MERGED","children":0}' node "$ROOT/tracker/cleanup.mjs" "$T/rblead")
+expect "a merged PR's remote branch is deleted" "$(grep -c 'deleted origin/me/gone' <<<"$RBOUT") $(git -C "$RB" branch --list me/gone | wc -l | tr -d ' ')" "1 0"
+printf '{"repo":"o/r","repoDirs":{"o/r":"%s"},"units":[{"id":"base","branch":"me/base","pr":2,"status":"closed"}]}' "$RW" > "$T/rblead/state.json"
+RBOUT=$(TECH_LEAD_TEST_GH_PR='{"state":"CLOSED","children":1}' node "$ROOT/tracker/cleanup.mjs" "$T/rblead")
+expect "a closed PR's branch stays while an open PR is based on it" "$(grep -c 'kept origin/me/base' <<<"$RBOUT") $(git -C "$RB" branch --list me/base | wc -l | tr -d ' ')" "1 1"
+printf '{"repo":"o/r","repoDirs":{"o/r":"%s"},"units":[{"id":"open","branch":"me/open","pr":3,"status":"dropped"}]}' "$RW" > "$T/rblead/state.json"
+RBOUT=$(TECH_LEAD_TEST_GH_PR='{"state":"OPEN","children":0}' node "$ROOT/tracker/cleanup.mjs" "$T/rblead")
+expect "a dropped unit's branch stays while its PR is open" "$(git -C "$RB" branch --list me/open | wc -l | tr -d ' ')" 1
+
+# A worker edits its own PR's title and body, but never over text someone else edited.
+EL="$TECH_LEAD_HOME/leads/edit-test"; mkdir -p "$EL"; echo '{"repo":"o/r","units":[{"id":"e","branch":"me/e","pr":42},{"id":"f","pr":43}]}' > "$EL/state.json"
+echo "New body." > "$T/body.md"
+EWT="$T/ew"; mkdir -p "$EWT/main/subagents"; python3 -c 'import json,sys; print(json.dumps({"type":"user","message":{"role":"user","content":"UNIT: e\nLEAD_DIR: "+sys.argv[1]+"\n"}}))' "$EL" > "$EWT/main/subagents/agent-ew.jsonl"
+pedit() { python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","agent_type":"tech-lead:pr-worker","agent_id":"ew","transcript_path":sys.argv[2]+"/main.jsonl","tool_name":"Bash","tool_input":{"command":sys.argv[1]},"cwd":"/tmp"}))' "$1" "$EWT"; }
+TECH_LEAD_TEST_PR_TEXT='{"title":"T","body":"Old.","edited":false}' check "a worker edits its own unedited PR's body" allow role-gate.py "$(pedit "gh pr edit 42 --repo o/r --body-file $T/body.md")"
+TECH_LEAD_TEST_PR_TEXT='{"title":"T","body":"New body.","edited":true}' check "it edits again over its own last edit" allow role-gate.py "$(pedit "gh pr edit 42 --repo o/r --title Better")"
+TECH_LEAD_TEST_PR_TEXT='{"title":"Owner title","body":"New body.","edited":true}' check "it never overwrites someone else's edit" deny role-gate.py "$(pedit "gh pr edit 42 --repo o/r --body-file $T/body.md")"
+TECH_LEAD_TEST_PR_TEXT='{"title":"T","body":"x","edited":false}' check "a worker doesn't edit another unit's PR" deny role-gate.py "$(pedit "gh pr edit 43 --repo o/r --title X")"
+rm -rf "$EL/pr-text"
+TECH_LEAD_TEST_PR_TEXT='{"title":"T","body":"x","edited":true}' check "an edited PR with no record of the harness setting it is refused" deny role-gate.py "$(pedit "gh pr edit 42 --repo o/r --title X")"
+
 # PR size: refused at create and ready, never at push, and only the lead's recorded sizeReason lets one through.
 sz() { python3 -c 'import sys, json; sys.path.insert(0, sys.argv[1]); import lead_lib; print(lead_lib.size_problem(sys.argv[2], "o/r", sys.argv[3], json.loads(sys.argv[4])) is not None)' "$H" "$LD" "$@"; }
 expect "PR over the size limit" "$(sz big '[["src/a.ts", 900], ["src/a.spec.ts", 400]]')" True
