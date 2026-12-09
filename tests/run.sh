@@ -403,6 +403,11 @@ g push -qf origin "$PGOOD:refs/heads/me/p"; g fetch -q origin; g commit -q --ame
 g checkout -q master; echo other > "$W/c.txt"; g add c.txt; g commit -qm "master c"; g push -q origin master; g checkout -q me/p
 expect "ready-push allows rewriting a parent whose child conflicts with master" "$(rp | grep -c 'gates passed')" 1
 g checkout -q master; g reset -q --hard HEAD~1; g push -qf origin master; g checkout -q me/p
+PBEFORE=$(git -C "$W" rev-parse HEAD)
+g checkout -q master; echo d > "$W/d.txt"; g add d.txt; g commit -qm "master d"; g push -q origin master; g checkout -q me/p; g reset -q --hard origin/me/p; g rebase -q origin/master
+expect "ready-push refuses moving a stack's bottom onto master when no check failed" "$(READY_PUSH_FAILED_CHECKS=0 rp | grep -c 'the base of me/c')" 1
+expect "ready-push lets a stack's bottom move onto master when a check failed on its head" "$(READY_PUSH_FAILED_CHECKS=1 rp | grep -c 'gates passed')" 1
+g reset -q --hard "$PBEFORE"; g checkout -q master; g reset -q --hard HEAD~1; g push -qf origin master; g checkout -q me/p
 g checkout -q -b me/solo origin/master; commit s.txt s; g push -q origin me/solo; g commit -q --amend -m "s amended"
 expect "ready-push allows rewriting a PR outside any stack" "$(rp | grep -c 'gates passed')" 1
 g reset -q --hard origin/me/solo; commit s2.txt s2

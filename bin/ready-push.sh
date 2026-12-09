@@ -49,6 +49,14 @@ if [[ "$BASE" != "$DEFAULT" ]] && run "git rev-parse --verify --quiet origin/$(p
     RESTACK=1
   fi
 fi
+# The bottom of a stack may move onto the default branch's current head when a check failed on its pushed head: a stale
+# base is the usual cause, as when a database validation needs migrations or metadata that landed on the default branch.
+if [[ "$BASE" == "$DEFAULT" ]] && run "git merge-base --is-ancestor origin/$(printf %q "$DEFAULT") HEAD" \
+  && run "git fetch --quiet origin $(printf %q "$BRANCH")" 2>/dev/null \
+  && ! run "git merge-base --is-ancestor origin/$(printf %q "$DEFAULT") origin/$(printf %q "$BRANCH")"; then
+  FAILED=${READY_PUSH_FAILED_CHECKS:-$(gh pr view "$BRANCH" --repo "$GH_REPO" --json statusCheckRollup --jq '[.statusCheckRollup[] | select(.conclusion == "FAILURE" or .state == "FAILURE" or .state == "ERROR")] | length' 2>/dev/null || echo 0)}
+  [[ "$FAILED" == 0 || -z "$FAILED" ]] || RESTACK=1
+fi
 # A push that rewrites the branch's history is refused for a PR in a stack, unless it conflicts, restacks it onto the PR
 # below, or the owner ordered it.
 REWRITE=""
