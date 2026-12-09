@@ -642,6 +642,9 @@ RBT="$T/rbw/main/subagents"; mkdir -p "$RBT"; python3 -c 'import json,sys; print
 WBT() { python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","agent_type":"tech-lead:pr-worker","agent_id":"rbw","transcript_path":sys.argv[3],"tool_name":"Bash","tool_input":{"command":sys.argv[1]},"cwd":sys.argv[2]}))' "$1" "$2" "$T/rbw/main.jsonl"; }
 check "a worker's plain rebase of its own unit branch needs no approval" approve push-allow.py "$(WBT "git rebase origin/master" "$PA")"
 check "an interactive rebase still asks" allow push-allow.py "$(WBT "git rebase -i origin/master" "$PA")"
+check "checking out its own unit branch, rebasing through tail and pushing needs no approval" approve push-allow.py "$(WBT "cd $PA && git checkout -q me/unit-a && git fetch -q origin master && git rebase origin/master 2>&1 | tail -1 && ready-push.sh $PA $PL --force-with-lease 2>&1 | tail -3" "$PA")"
+check "checking out a branch no unit owns still asks" allow push-allow.py "$(WBT "cd $PA && git checkout -q someone-else && git rebase origin/master" "$PA")"
+check "a subshell in the command still asks" allow push-allow.py "$(WBT "cd $PA && OLD=\$(git rev-parse HEAD) && git rebase origin/master" "$PA")"
 check "a rebase with --exec still asks" allow push-allow.py "$(WBT "git rebase --exec 'make' origin/master" "$PA")"
 git -C "$PA" checkout -q -b me/other
 check "a branch no unit owns still asks" allow push-allow.py "$(WB "ready-push.sh $PA $PL --force-with-lease" /)"

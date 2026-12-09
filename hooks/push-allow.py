@@ -35,24 +35,31 @@ REBASE_BANNED = {"-i", "--interactive", "--exec", "-x", "--root", "--edit-todo"}
 
 
 def git_step(words):
-    """True for a `git fetch` or a non-interactive `git rebase`, both of which only move the worktree's own branch."""
+    """"ok" for a `git fetch`, `git status` or non-interactive `git rebase`, the branch name for a plain `git checkout` of
+    an existing branch, or None for anything else. None of these touch anything but the worktree's own branch."""
     if words[:1] != ["git"]:
-        return False
+        return None
     rest = words[1:]
     if rest[:1] == ["-C"]:
         rest = rest[2:]
-    if rest[:1] == ["fetch"]:
-        return True
-    return rest[:1] == ["rebase"] and not any(w in REBASE_BANNED or w.startswith("--exec=") for w in rest[1:])
+    if rest[:1] in (["fetch"], ["status"]):
+        return "ok"
+    if rest[:1] == ["rebase"]:
+        return None if any(w in REBASE_BANNED or w.startswith("--exec=") for w in rest[1:]) else "ok"
+    if rest[:1] == ["checkout"]:
+        args = [w for w in rest[1:] if w not in ("-q", "--quiet")]
+        return args[0] if len(args) == 1 and not args[0].startswith("-") else None
+    return None
 
 
 def invocation(cmd, cwd):
-    """(worktree, lead dir or None) when `cmd` is only cd, nvm setup, git fetch, git rebase and at most one ready-push.sh
-    call, or None when it does anything else. The lead dir comes from the ready-push call."""
+    """(worktree, lead dir or None, checked-out branch or None) when `cmd` is only cd, nvm setup, git fetch, status,
+    rebase, one plain checkout and at most one ready-push.sh call, each optionally piped to a filter. None when it does
+    anything else. The lead dir comes from the ready-push call."""
     cmd = strip_safe(cmd)
     if re.search(r"[;`<>]|\$\(|(?<![&|])&(?![&>])|\|\|", cmd):
         return None
-    found, git_only = None, False
+    found, git_only, checkout = None, False, None
     for seg in re.split(r"&&", cmd):
         stages = seg.split("|")
         try:
@@ -71,8 +78,13 @@ def invocation(cmd, cwd):
         if words[0] == "cd" and len(words) == 2 and len(stages) == 1:
             cwd = (cwd / os.path.expanduser(words[1])).resolve()
             continue
-        if git_step(words) and len(stages) == 1:
+        step = git_step(words)
+        if step:
             git_only = True
+            if step != "ok":
+                if checkout:
+                    return None
+                checkout = step
             continue
         if pathlib.Path(words[0]).name != "ready-push.sh" or found:
             return None
@@ -80,11 +92,14 @@ def invocation(cmd, cwd):
         if any(w.startswith("-") for w in args) or len(args) != 2:
             return None
         found = (cwd / os.path.expanduser(args[0])).resolve(), pathlib.Path(os.path.expanduser(args[1])).resolve()
-    return found or ((cwd, None) if git_only else None)
+    if not (found or git_only):
+        return None
+    return (*(found or (cwd, None)), checkout)
 
 
-def owned(worktree, lead_dir):
-    branch = subprocess.run(["git", "-C", str(worktree), "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True).stdout.strip()
+def owned(worktree, lead_dir, branch=None):
+    """True when the branch the command ends on (a checkout's target, else the worktree's own) is an open unit's."""
+    branch = branch or subprocess.run(["git", "-C", str(worktree), "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True).stdout.strip()
     state = lead_lib.load_state(lead_dir) or {}
     return bool(branch) and any(u.get("branch") == branch for u in state.get("units", []) if u.get("status") not in lead_lib.DONE)
 
@@ -105,16 +120,16 @@ def main():
     if payload.get("tool_name") != "Bash" or role != lead_lib.WORKER_AGENT:
         return
     cmd = payload.get("tool_input", {}).get("command", "")
-    if "--force-with-lease" not in cmd and not re.search(r"\bgit\s+(?:-C\s+\S+\s+)?(rebase|fetch)\b", cmd):
+    if "--force-with-lease" not in cmd and not re.search(r"\bgit\s+(?:-C\s+\S+\s+)?(rebase|fetch|checkout)\b", cmd):
         return
     found = invocation(cmd, pathlib.Path(payload.get("cwd") or os.getcwd()))
     if not found:
         return
-    worktree, lead_dir = found
+    worktree, lead_dir, checkout = found
     if lead_dir is None:
         lead_dir = lead_lib.brief_unit(lead_lib.first_user_text(lead_lib.own_transcript(payload)))[1]
         lead_dir = pathlib.Path(lead_dir).resolve() if lead_dir else None
-    if lead_dir and lead_lib.LEADS.resolve() in lead_dir.parents and owned(worktree, lead_dir):
+    if lead_dir and lead_lib.LEADS.resolve() in lead_dir.parents and owned(worktree, lead_dir, checkout):
         allow("ready-push.sh guards this push and the rebase only moves the worker's own unit branch.")
 
 if __name__ == "__main__":
