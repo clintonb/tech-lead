@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""PreToolUse, lead and worker sessions: allows `ready-push.sh ... --force-with-lease` on a branch the lead's state.json owns.
+"""PreToolUse, lead and worker sessions: allows a worker's `git rebase` and `ready-push.sh ... --force-with-lease` on a
+branch the lead's state.json owns, and a lead's message to a worker that owns one of its units.
 
 Auto mode's classifier refuses a force push as destructive, and a refused restack parks the PR and every PR stacked on
 it until the owner approves. ready-push.sh already refuses the default branch, a rewrite the stack rules forbid and a
@@ -30,12 +31,28 @@ def strip_safe(cmd):
     return "&&".join(seg for seg in cmd.split("&&") if not NVM.match(seg))
 
 
+REBASE_BANNED = {"-i", "--interactive", "--exec", "-x", "--root", "--edit-todo"}
+
+
+def git_step(words):
+    """True for a `git fetch` or a non-interactive `git rebase`, both of which only move the worktree's own branch."""
+    if words[:1] != ["git"]:
+        return False
+    rest = words[1:]
+    if rest[:1] == ["-C"]:
+        rest = rest[2:]
+    if rest[:1] == ["fetch"]:
+        return True
+    return rest[:1] == ["rebase"] and not any(w in REBASE_BANNED or w.startswith("--exec=") for w in rest[1:])
+
+
 def invocation(cmd, cwd):
-    """(worktree, lead dir) of the one ready-push.sh call in `cmd`, or None when the call does anything else."""
+    """(worktree, lead dir or None) when `cmd` is only cd, nvm setup, git fetch, git rebase and at most one ready-push.sh
+    call, or None when it does anything else. The lead dir comes from the ready-push call."""
     cmd = strip_safe(cmd)
     if re.search(r"[;`<>]|\$\(|(?<![&|])&(?![&>])|\|\|", cmd):
         return None
-    found = None
+    found, git_only = None, False
     for seg in re.split(r"&&", cmd):
         stages = seg.split("|")
         try:
@@ -54,13 +71,16 @@ def invocation(cmd, cwd):
         if words[0] == "cd" and len(words) == 2 and len(stages) == 1:
             cwd = (cwd / os.path.expanduser(words[1])).resolve()
             continue
+        if git_step(words) and len(stages) == 1:
+            git_only = True
+            continue
         if pathlib.Path(words[0]).name != "ready-push.sh" or found:
             return None
         args = [w for w in words[1:] if w not in PUSH_FLAGS]
         if any(w.startswith("-") for w in args) or len(args) != 2:
             return None
         found = (cwd / os.path.expanduser(args[0])).resolve(), pathlib.Path(os.path.expanduser(args[1])).resolve()
-    return found
+    return found or ((cwd, None) if git_only else None)
 
 
 def owned(worktree, lead_dir):
@@ -69,19 +89,33 @@ def owned(worktree, lead_dir):
     return bool(branch) and any(u.get("branch") == branch for u in state.get("units", []) if u.get("status") not in lead_lib.DONE)
 
 
+def allow(reason):
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow", "permissionDecisionReason": reason}}))
+
+
 def main():
     payload = lead_lib.read_input()
-    if payload.get("tool_name") != "Bash" or lead_lib.role(payload) not in (lead_lib.LEAD_AGENT, lead_lib.WORKER_AGENT):
+    role = lead_lib.role(payload)
+    if role == lead_lib.LEAD_AGENT and payload.get("tool_name") == "SendMessage":
+        to = str((payload.get("tool_input") or {}).get("to") or "")
+        units = (lead_lib.load_state(lead_lib.lead_dir(payload)) or {}).get("units", [])
+        if to and any(u.get("owner") == to and u.get("status") not in lead_lib.DONE for u in units):
+            allow("The lead is directing a worker that owns one of its units.")
+        return
+    if payload.get("tool_name") != "Bash" or role != lead_lib.WORKER_AGENT:
         return
     cmd = payload.get("tool_input", {}).get("command", "")
-    if "--force-with-lease" not in cmd:
+    if "--force-with-lease" not in cmd and not re.search(r"\bgit\s+(?:-C\s+\S+\s+)?(rebase|fetch)\b", cmd):
         return
     found = invocation(cmd, pathlib.Path(payload.get("cwd") or os.getcwd()))
-    if found and lead_lib.LEADS.resolve() in found[1].parents and owned(*found):
-        print(json.dumps({"hookSpecificOutput": {
-            "hookEventName": "PreToolUse", "permissionDecision": "allow",
-            "permissionDecisionReason": "ready-push.sh guards this force push, and the branch belongs to one of the lead's units."}}))
-
+    if not found:
+        return
+    worktree, lead_dir = found
+    if lead_dir is None:
+        lead_dir = lead_lib.brief_unit(lead_lib.first_user_text(lead_lib.own_transcript(payload)))[1]
+        lead_dir = pathlib.Path(lead_dir).resolve() if lead_dir else None
+    if lead_dir and lead_lib.LEADS.resolve() in lead_dir.parents and owned(worktree, lead_dir):
+        allow("ready-push.sh guards this push and the rebase only moves the worker's own unit branch.")
 
 if __name__ == "__main__":
     main()

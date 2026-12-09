@@ -632,6 +632,12 @@ check "output written over a file outside temp and lead dirs still asks" allow p
 check "a temp-dir redirect that climbs out with .. still asks" allow push-allow.py "$(WB "cd $PA && ready-push.sh $PA $PL --force-with-lease > /tmp/../etc/x" /)"
 check "ready-push chained with another command still asks" allow push-allow.py "$(WB "cd $PA && ready-push.sh $PA $PL --force-with-lease && gh pr merge 1" /)"
 check "ready-push with extra git push arguments still asks" allow push-allow.py "$(WB "ready-push.sh $PA $PL --force-with-lease origin main" /)"
+check "a worker's rebase onto master chained with its force push needs no approval" approve push-allow.py "$(WB "cd $PA && git fetch origin master && git rebase origin/master && ready-push.sh $PA $PL --force-with-lease" /)"
+RBT="$T/rbw/main/subagents"; mkdir -p "$RBT"; python3 -c 'import json,sys; print(json.dumps({"type":"user","message":{"role":"user","content":"UNIT: a\nLEAD_DIR: "+sys.argv[1]+"\nBuild it."}}))' "$PL" > "$RBT/agent-rbw.jsonl"
+WBT() { python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","agent_type":"tech-lead:pr-worker","agent_id":"rbw","transcript_path":sys.argv[3],"tool_name":"Bash","tool_input":{"command":sys.argv[1]},"cwd":sys.argv[2]}))' "$1" "$2" "$T/rbw/main.jsonl"; }
+check "a worker's plain rebase of its own unit branch needs no approval" approve push-allow.py "$(WBT "git rebase origin/master" "$PA")"
+check "an interactive rebase still asks" allow push-allow.py "$(WBT "git rebase -i origin/master" "$PA")"
+check "a rebase with --exec still asks" allow push-allow.py "$(WBT "git rebase --exec 'make' origin/master" "$PA")"
 git -C "$PA" checkout -q -b me/other
 check "a branch no unit owns still asks" allow push-allow.py "$(WB "ready-push.sh $PA $PL --force-with-lease" /)"
 # Handoff: a successor takes the project, the old lead is refused, and its terminal closes.
@@ -779,4 +785,22 @@ expect "a lead past its starting context plus 200k is told to rotate" "$(printf 
 printf '%s' "$(pres "fixture-sid" "" Bash '{"command":"echo x > $TECH_LEAD_HOME/leads/$CXP/state.json; echo y > /tmp/h/leads/nolead/state.json"}')" | python3 "$H/role-gate.py" >/dev/null 2>&1
 expect "a command naming lead paths that aren't real projects registers nothing" "$([[ -f $TECH_LEAD_HOME/leads/.sessions/fixture-sid ]] && echo yes || echo no)" no
 check "a worker spawned on Opus without a recorded reason is refused" deny lead-fanout-gate.py "$(pre tech-lead Agent "$(python3 -c 'import json,sys; print(json.dumps({"subagent_type":"tech-lead:pr-worker","model":"opus","prompt":"UNIT: next\nLEAD_DIR: "+sys.argv[1]+"\nBuild it."}))' "$SD")")"
+# On an approved head only P0 and P1 findings block; resolved P2 and P3 declines don't send the PR back for another round.
+cat > "$T/cls.mjs" <<JS
+import { classify } from "$ROOT/tracker/pr-state.mjs";
+const body = process.argv[2], resolved = process.argv[3] === "1";
+const pr = { url: "https://github.com/o/r/pull/9", number: 9, title: "t", headRefName: "b", baseRefName: "master", headRefOid: "h1", mergeable: "MERGEABLE", behindBase: 0, isDraft: true, additions: 1, deletions: 0,
+  commits: { nodes: [{ commit: { committedDate: "2026-12-01T00:00:00Z", statusCheckRollup: { contexts: { nodes: [{ __typename: "CheckRun", name: "lint", status: "COMPLETED", conclusion: "SUCCESS" }] } } } }] },
+  reviewThreads: { nodes: [{ id: "T1", isResolved: resolved, comments: { nodes: [{ author: { login: "vori-swift" }, path: "a.ts" }] } }] },
+  reviews: { nodes: [{ author: { login: "vori-swift" }, body, commit: { oid: "h1" }, submittedAt: "2026-12-01T01:00:00Z", comments: { totalCount: 1 } }] },
+  comments: { nodes: [] } };
+console.log(classify(pr).state);
+JS
+clsf() { TECH_LEAD_REVIEW_BOT=vori-swift CLAUDE_PLUGIN_OPTION_REVIEW_BOT=vori-swift node "$T/cls.mjs" "$@" 2>&1 | tail -1; }
+expect "an approved head whose only P2 was declined and resolved is ready" "$(clsf $'APPROVE\n\n**P2** Edge case on empty names' 1)" green
+expect "an approved head with its P2 thread still open is red" "$(clsf $'APPROVE\n\n**P2** Edge case on empty names' 0)" red
+expect "an approved head that still lists a P1 is red" "$(clsf $'APPROVE\n\n**P1** Loses a store sale' 1)" red
+LM="lead-msg"; mkdir -p "$TECH_LEAD_HOME/leads/$LM"; echo '{"units":[{"id":"a","owner":"nrs-w1","status":"open"}]}' > "$TECH_LEAD_HOME/leads/$LM/state.json"
+LEAD_PROJECT=$LM check "a lead's message to a worker that owns one of its units needs no approval" approve push-allow.py "$(pre tech-lead SendMessage '{"to":"nrs-w1","message":"Rebase onto master as separate calls."}')"
+LEAD_PROJECT=$LM check "a lead's message to anyone else still asks" allow push-allow.py "$(pre tech-lead SendMessage '{"to":"someone-else","message":"hi"}')"
 echo "---- $PASS passed, $FAILN failed"; exit $FAILN

@@ -122,15 +122,15 @@ export function classify(pr) {
   const reviewRounds = new Set(botReviews
     .filter((r) => !/APPROVE/.test(r.body.split('\n')[0]) || /\*\*P\d\*\*/.test(r.body) || r.comments?.totalCount > 0)
     .map((r) => r.commit?.oid)).size;
-  // Every finding listed on the head blocks, whatever its priority, until a fix or an accepted rebuttal drops it from
-  // the next review. A PR the reviewer still finds fault with is not ready.
+  // On an approved head only P0 and P1 findings block. The owner's rule: fix those, decline each P2 or P3 in a thread
+  // reply that states its bound, resolve the thread, and stop. An unresolved thread still blocks through openThreads.
   const listed = onHead ? [...onHead.body.matchAll(/\*\*P(\d)\*\*\s+([^\n]+)/g)].map((m) => ({ p: Number(m[1]), title: m[2].trim() })) : [];
-  const findings = listed.map((f) => `P${f.p} ${f.title}`);
-  const minorFindings = [];
-  // Inline comments on an APPROVE are findings too. Resolving their threads doesn't clear them: only a later review on
-  // the head that raises nothing does, so a declined finding stands until the bot has read the rebuttal.
-  const inline = onHead?.comments?.totalCount ?? 0;
-  const verdict = onHead ? (/APPROVE/.test(onHead.body.split('\n')[0]) && !findings.length && !inline ? 'approve' : 'changes') : null;
+  const approved = Boolean(onHead) && /APPROVE/.test(onHead.body.split('\n')[0]);
+  const blocking = approved ? listed.filter((f) => f.p <= 1) : listed;
+  const findings = blocking.map((f) => `P${f.p} ${f.title}`);
+  const minorFindings = approved ? listed.filter((f) => f.p > 1).map((f) => `P${f.p} ${f.title}`) : [];
+  const inline = approved ? 0 : onHead?.comments?.totalCount ?? 0;
+  const verdict = onHead ? (approved && !findings.length ? 'approve' : 'changes') : null;
   const headAt = head?.committedDate ?? '';
   const requested = Boolean(REQUEST) && pr.comments.nodes.some((c) => REQUEST_RE.test(c.body) && c.createdAt >= headAt);
   const rereview = verdict === 'changes' && Boolean(REQUEST) && pr.comments.nodes.some((c) => REQUEST_RE.test(c.body) && c.createdAt > onHead.submittedAt);
